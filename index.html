@@ -884,7 +884,7 @@ async function onLogin(e) {
   const id = $('#lid').value.trim(), pin = $('#lpin').value.trim(), btn = $('#lgo'), err = $('#lerr');
   btn.disabled = true; btn.textContent = 'Signing in'; err.hidden = true;
   try {
-    const r = await api('login', {user: id, pin});
+    const r = await api('login', {user: id, pin, app: 'gh_managerapp', device: navigator.userAgent});
     const u = r.user || {};
     if (!MANAGER_ROLES.includes(String(g(u, 'role') || '').toLowerCase())) throw new Error('This account is not a manager or founder. Use the worker app instead.');
     S.token = r.token; S.user = {id: g(u, 'id'), name: g(u, 'name') || id, role: g(u, 'role')}; S.loginErr = ''; S.tab = 'board';
