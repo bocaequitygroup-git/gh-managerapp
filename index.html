@@ -142,6 +142,13 @@ nav.tabs button[aria-current="page"]{background:var(--leaft);color:var(--leafd);
 
 @media (min-width:760px){ nav.tabs{max-width:720px;left:50%;right:auto;width:720px;transform:translateX(-50%);border-left:3px solid var(--bar);border-right:3px solid var(--bar)} }
 @media (prefers-reduced-motion:reduce){ *{animation:none!important;transition:none!important} }
+.water{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:14px}
+.water>h2{margin:0 0 8px}
+.wgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wbay{border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0;display:flex;flex-direction:column;gap:4px}
+.wbay .kv{font-size:14px;margin:4px 0}
+.verbatim{white-space:pre-wrap;background:var(--page);border-radius:6px;padding:6px 8px;margin-top:4px;overflow-wrap:anywhere}
+@media (max-width:360px){.wgrid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -176,7 +183,7 @@ const S = {
   token: null, user: null, tab: 'board', loadedAt: 0, syncAt: 0, sync: null, netErr: '', online: navigator.onLine,
   boardFilter: 'all', lookup: '', scoutBed: '', scoutDomain: '', scoutSev: 0, logWorker: '', logBed: '', logView: 'done',
   showAllRoutine: false, showAllGrowing: false, reassigned: {}, reassignLog: [], sheet: null, refreshing: false, again: false,
-  users: [], loginErr: ''
+  users: [], loginErr: '', water: {data: null, gh4: null, at: 0, err: '', busy: false}
 };
 let D = emptyData();
 
@@ -393,6 +400,7 @@ async function refresh(opts) {
   } catch (e) { if (!S.token) { S.refreshing = false; return; } S.netErr = e.message; }
   S.refreshing = false; spin(false);
   render();
+  if (S.tab === 'board') loadWater();
   if (S.again) { S.again = false; refresh(); }
 }
 const spin = on => { const b = $('#btnRefresh'); if (b) b.classList.toggle('spin', on); };
@@ -459,7 +467,7 @@ function headerHtml() {
   const live = S.online && !S.netErr;
   const stamp = S.loadedAt ? 'Updated ' + fmtTime(S.loadedAt) : 'Loading';
   const state = DEMO ? '<span class="dot demo"></span>Demo data, ' + stamp.toLowerCase() : live ? '<span class="dot"></span>Live, ' + stamp.toLowerCase() : '<span class="dot off"></span>Not connected';
-  return '<header class="top"><div class="line1"><h1>GH Manager</h1><button class="ibtn" id="btnRefresh" data-act="refresh" aria-label="Refresh now">' + ICON.refresh + '</button>' +
+  return '<header class="top"><div class="line1"><h1>GH Manager</h1><button class="ibtn" data-act="water" aria-label="Log water and fertigation">&#128167; Log water</button><button class="ibtn" id="btnRefresh" data-act="refresh" aria-label="Refresh now">' + ICON.refresh + '</button>' +
     '<button class="ibtn" data-act="logout">Sign out</button></div>' +
     '<div class="state" role="status">' + state + '<span>' + esc(S.user.name) + ', ' + esc(S.user.role) + '</span></div></header>';
 }
@@ -487,6 +495,167 @@ function navHtml() {
 
 const section = (title, count, body, empty) => '<h2 class="sec">' + esc(title) + (count !== '' ? '<small>' + count + '</small>' : '') + '</h2>' + (body || '<div class="empty">' + esc(empty || 'Nothing here.') + '</div>');
 
+/* ---------- water and fertigation (manager, founder, owner) ----------
+   Backend: Code_GH.gs actions logWater (one run), waterSummary (byBay, byCohort, seasonLabel) and gh4Watch (scouts, issues, notes). */
+const W_BAYS = ['GH-1', 'GH-2', 'GH-3', 'GH-4'];
+const W_RUNS = ['IRRIGATION', 'FERTIGATION', 'FLUSH', 'CALIBRATION'];
+const W_SRC = ['METERED', 'DOSING_TOTALIZER', 'ESTIMATED'];
+const W_FERT = /irrig|fert/i;
+const wWords = s => String(s).replace(/_/g, ' ').toLowerCase().replace(/^./, m => m.toUpperCase());
+const wMoney = n => n == null || n === '' || !isFinite(n) ? 'n/a' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const wGal = n => n == null || n === '' || !isFinite(n) ? 'n/a' : Number(n).toLocaleString('en-US', {maximumFractionDigits: 1}) + ' gal';
+const wNum = v => { const t = String(v == null ? '' : v).trim(); return t === '' ? null : Number(t); };
+
+async function loadWater(force) {
+  const w = S.water;
+  if (!S.token || w.busy) return;
+  if (!force && w.at && Date.now() - w.at < 60000) return;
+  w.busy = true; w.err = '';
+  try {
+    const r = await api('waterSummary');
+    w.data = g(r, 'waterSummary') || {};
+    w.gh4 = g(r, 'gh4Watch') || g(w.data, 'gh4Watch') || null;
+    w.at = Date.now();
+  } catch (e) { w.err = e.message || 'Could not load water totals'; }
+  w.busy = false;
+  render();
+}
+const wBayInfo = bay => {
+  const d = S.water.data || {}, b = (d.byBay || {})[bay] || {};
+  const alt = (Array.isArray(d.bays) ? d.bays : []).find(x => g(x, 'bay', 'bayId', 'Bay_ID') === bay) || {};
+  return {infra: g(b, 'infraType') || g(alt, 'infraType') || '', prof: g(b, 'infraProfile') || g(alt, 'infraProfile') || ''};
+};
+function waterBayCards() {
+  const by = (S.water.data && S.water.data.byBay) || {};
+  return W_BAYS.map(bay => {
+    const b = by[bay] || {}, runs = Number(g(b, 'runs')) || 0, info = wBayInfo(bay);
+    const cpg = g(b, 'fertigationCostPerGal');
+    return '<article class="wbay"><div class="rowtop"><span class="bed">' + esc(bay) + '</span><span class="sub">' + esc(bayName(bay)) + '</span></div>' +
+      (runs ? kv([['Runs', runs], ['Volume', wGal(g(b, 'volumeGal'))], ['Nutrient cost', wMoney(g(b, 'nutrientCost'))],
+        ['pH adjuster cost', wMoney(g(b, 'pHAdjusterCost', 'phAdjusterCost'))], ['Total input cost', wMoney(g(b, 'totalInputCost'))],
+        ['Cost per gallon', cpg == null || cpg === '' ? 'n/a' : '$' + Number(cpg).toFixed(4)]])
+        : '<div class="sub">No runs logged this season.</div>') +
+      '<div class="sub">Infrastructure: ' + esc(info.infra || 'not recorded') + '</div>' +
+      '<div class="sub">Profile: ' + esc(info.prof || 'not recorded') + '</div></article>';
+  }).join('');
+}
+function gh4Html() {
+  const g4 = S.water.gh4;
+  const tagOf = x => [g(x, 'domains', 'Domains'), g(x, 'actName', 'Activity_Name', 'act'), g(x, 'cat', 'category', 'Category'), g(x, 'type', 'actType')]
+    .map(v => Array.isArray(v) ? v.join(' ') : String(v == null ? '' : v)).join(' ');
+  const scouts = (g4 && g(g4, 'scouts') || []).filter(x => W_FERT.test(tagOf(x)));
+  const issues = (g4 && g(g4, 'issues') || []).filter(x => W_FERT.test(tagOf(x)));
+  const scoutRows = scouts.map(x => {
+    const s = Number(g(x, 'sev', 'Severity')), note = g(x, 'note', 'Notes'), at = g(x, 'at', 'Logged_At');
+    return '<article class="row wait"><div class="rowtop"><span class="bed">' + esc(g(x, 'bed', 'bedId', 'Bed_ID') || '') + '</span>' + (at ? '<span class="sub">' + esc(fmtStamp(at)) + '</span>' : '') + '</div>' +
+      '<div class="act">' + esc(g(x, 'actName', 'Activity_Name', 'act') || 'Scouting finding') + (s ? ' · ' + esc(sevLabel(s)) : '') + '</div>' +
+      (note ? '<div class="verbatim">' + esc(note) + '</div>' : '') + '</article>';
+  });
+  const issueRows = issues.map(x => {
+    const note = g(x, 'note', 'Notes'), at = g(x, 'at', 'Logged_At');
+    return '<article class="row wait"><div class="rowtop"><span class="bed">' + esc(g(x, 'bed', 'bedId', 'Bed_ID') || 'No bed') + '</span>' + (at ? '<span class="sub">' + esc(fmtStamp(at)) + '</span>' : '') + '</div>' +
+      '<div class="act">Issue: ' + esc(g(x, 'cat', 'category', 'Category') || 'Irrigation or fertigation') + '</div>' +
+      (note ? '<div class="verbatim">' + esc(note) + '</div>' : '') + '</article>';
+  });
+  return section('Irrigation and fertigation findings', scouts.length + issues.length, scoutRows.concat(issueRows).join(''),
+    g4 ? 'No irrigation or fertigation findings or issues on record.' : 'The findings summary has not loaded yet.');
+}
+function waterHtml() {
+  const w = S.water, d = w.data, season = d && d.seasonLabel ? ' · ' + esc(d.seasonLabel) : '';
+  let body;
+  if (w.err && !d) body = '<div class="banner bad" role="alert">' + esc(w.err) + ' <button class="btn sm" data-act="wsumretry">Retry</button></div>';
+  else if (!d) body = '<div class="empty">Loading water totals.</div>';
+  else body = '<div class="wgrid">' + waterBayCards() + '</div><p class="hint">Cost per gallon = (nutrient + pH adjuster) / volume. Utility water charges are not included.</p>' + gh4Html();
+  if (w.err && d) body = '<div class="banner bad" role="alert">' + esc(w.err) + ' Showing the last totals.</div>' + body;
+  return '<section class="water"><h2 class="sec">Water and fertigation' + season + '</h2>' + body + '</section>';
+}
+
+/* ----- log a water run ----- */
+const wBeds = bay => D.beds.filter(b => b.bay === bay).sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, {numeric: true}));
+const wCohs = bed => cohortsOn(bed).filter(c => c.stage !== 'TERMINATED' && c.stage !== 'HARVEST_COMPLETE');
+const wActive = bed => { const c = cohortsOn(bed).find(x => x.stage === 'GROWING' || x.stage === 'HARVEST_READY'); return c ? c.id : ''; };
+const wBedOptions = (bay, sel) => '<option value="">Select a bed...</option>' + (bay ? wBeds(bay).map(b => '<option value="' + esc(b.id) + '"' + (b.id === sel ? ' selected' : '') + '>' + esc(b.id) + '</option>').join('') : '');
+const wCohOptions = (bed, sel) => !bed ? '<option value="">Pick a bed first</option>' :
+  '<option value="">None</option>' + wCohs(bed).map(c => '<option value="' + esc(c.id) + '"' + (c.id === sel ? ' selected' : '') + '>' + esc(c.id + ' - ' + c.crop + ' (' + (STAGE_TEXT[c.stage] || c.stage) + ')') + '</option>').join('');
+function openWaterSheet() {
+  if (!D.beds.length) { toast('Beds are still loading. Try again in a moment.', true); return; }
+  const body =
+    '<label for="wDate">Date of run</label><input id="wDate" type="date" value="' + today() + '">' +
+    '<label for="wBay">Bay</label><select id="wBay">' + W_BAYS.map(b => '<option value="' + b + '">' + esc(b + ' - ' + bayName(b)) + '</option>').join('') + '</select>' +
+    '<label for="wBed">Bed</label><select id="wBed">' + wBedOptions('GH-1', '') + '</select>' +
+    '<label for="wCoh">Cohort (optional)</label><select id="wCoh">' + wCohOptions('', '') + '</select>' +
+    '<label for="wRun">Run type</label><select id="wRun">' + W_RUNS.map(x => '<option value="' + x + '">' + esc(wWords(x)) + '</option>').join('') + '</select>' +
+    '<label for="wVol">Volume (gal)</label><input id="wVol" type="number" inputmode="decimal" min="0" step="any">' +
+    '<label for="wSrc">Volume source</label><select id="wSrc">' + W_SRC.map(x => '<option value="' + x + '">' + esc(wWords(x)) + '</option>').join('') + '</select>' +
+    '<label for="wProd">Fertigation product (optional)</label><input id="wProd" type="text" maxlength="120" autocomplete="off">' +
+    '<label for="wNut">Nutrient cost ($)</label><input id="wNut" type="number" inputmode="decimal" min="0" step="any" placeholder="0">' +
+    '<label for="wPh">pH adjuster cost ($)</label><input id="wPh" type="number" inputmode="decimal" min="0" step="any" placeholder="0">' +
+    '<label for="wEc">EC target (optional)</label><input id="wEc" type="number" inputmode="decimal" min="0" step="any">' +
+    '<label for="wPht">pH target (optional)</label><input id="wPht" type="number" inputmode="decimal" min="0" max="14" step="any">' +
+    '<label for="wNotes">Notes (optional)</label><textarea id="wNotes" maxlength="500"></textarea>' +
+    '<p class="hint" id="wTotal"></p>';
+  openSheet('Log water run', body, cancelBtn + '<button class="btn primary" data-do="logWater">Log run</button>', {logWater: submitWater}, wireWaterSheet);
+}
+function wireWaterSheet() {
+  const bay = $('#wBay'), bed = $('#wBed');
+  bay.addEventListener('change', () => { bed.innerHTML = wBedOptions(bay.value, ''); $('#wCoh').innerHTML = wCohOptions('', ''); });
+  bed.addEventListener('change', () => { $('#wCoh').innerHTML = wCohOptions(bed.value, wActive(bed.value)); });
+  bed.innerHTML = wBedOptions(bay.value, ''); bed.value = '';
+  $('#wCoh').innerHTML = wCohOptions('', '');
+  ['wNut', 'wPh'].forEach(id => $('#' + id).addEventListener('input', wTotal));
+  wTotal();
+}
+function wTotal() {
+  const n = wNum($('#wNut').value), p = wNum($('#wPh').value);
+  $('#wTotal').textContent = 'Total input cost for this run: ' + wMoney((n > 0 ? n : 0) + (p > 0 ? p : 0));
+}
+function wReadForm() {
+  return {date: val('wDate'), bay: val('wBay'), bed: val('wBed'), coh: val('wCoh'), run: val('wRun'), vol: val('wVol'), src: val('wSrc'),
+    prod: val('wProd'), nut: val('wNut'), ph: val('wPh'), ec: val('wEc'), pht: val('wPht'), notes: val('wNotes')};
+}
+function wValidate(f) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f.date);
+  if (!m) return 'Pick the date of the run.';
+  const dt = new Date(+m[1], +m[2] - 1, +m[3]);
+  if (dt.getMonth() !== +m[2] - 1) return 'That date is not a real date.';
+  if (!W_BAYS.includes(f.bay)) return 'Pick a bay.';
+  if (!f.bed) return 'Pick a bed.';
+  const bd = D.bedMap[f.bed] || D.beds.find(b => b.id === f.bed);
+  if (!bd || bd.bay !== f.bay) return 'The bed must belong to the selected bay.';
+  if (f.coh && !cohortsOn(f.bed).some(c => c.id === f.coh)) return 'That cohort is not on the selected bed.';
+  if (!W_RUNS.includes(f.run)) return 'Pick a run type.';
+  const v = wNum(f.vol);
+  if (v == null || !isFinite(v) || !(v > 0)) return 'Volume (gal) must be greater than 0.';
+  if (!W_SRC.includes(f.src)) return 'Pick a volume source.';
+  for (const [x, label] of [[f.nut, 'Nutrient cost'], [f.ph, 'pH adjuster cost'], [f.ec, 'EC target']]) {
+    const n = wNum(x); if (n != null && (!isFinite(n) || n < 0)) return label + ' must be a number, 0 or more.';
+  }
+  const ph = wNum(f.pht); if (ph != null && (!isFinite(ph) || ph < 0 || ph > 14)) return 'pH target must be between 0 and 14.';
+  if (f.prod.length > 120) return 'Fertigation product is too long (120 characters max).';
+  if (f.notes.length > 500) return 'Notes are too long (500 characters max).';
+  return '';
+}
+function wPayload(f) {
+  const p = {logDate: f.date, bayId: f.bay, bedId: f.bed, runType: f.run, volumeGal: Number(f.vol), volumeSource: f.src,
+    nutrientCost: wNum(f.nut) || 0, pHAdjusterCost: wNum(f.ph) || 0};
+  // The ranch board sends the phAdjusterCost / phTarget spellings too, so both names reach the server.
+  p.phAdjusterCost = p.pHAdjusterCost;
+  if (f.coh) p.cohortId = f.coh;
+  if (f.prod) p.fertigationProduct = f.prod;
+  if (f.notes) p.notes = f.notes;
+  const ec = wNum(f.ec); if (ec != null) p.ecTarget = ec;
+  const pht = wNum(f.pht); if (pht != null) { p.pHTarget = pht; p.phTarget = pht; }
+  return p;
+}
+async function submitWater() {
+  const f = wReadForm(), e = wValidate(f);
+  if (e) throw new Error(e);
+  const r = await api('logWater', wPayload(f));
+  S.water.at = 0;
+  await loadWater(true);
+  return {toast: 'Logged ' + (r.id || 'water run') + (r.totalInputCost != null ? ', input cost ' + wMoney(r.totalInputCost) : '')};
+}
+
 /* Board */
 function taskRow(t) {
   const who = wname(t.w), m = minsNow(t), label = {active: 'Working', paused: 'Paused', wait: 'Not started'}[t.kind];
@@ -504,7 +673,7 @@ function viewBoard() {
   const list = all.filter(t => S.boardFilter === 'all' || t.kind === S.boardFilter).sort((a, b) => rank[a.kind] - rank[b.kind] || a.bed.localeCompare(b.bed));
   const chips = [['all', 'All'], ['active', 'Working'], ['paused', 'Paused'], ['wait', 'Not started']].map(([k, l]) =>
     '<button class="chip" data-filter="' + k + '" aria-pressed="' + (S.boardFilter === k) + '">' + l + ' ' + n(k) + '</button>').join('');
-  return '<h2 class="view">Open field sessions</h2><p class="hint">Everything workers have been given and not yet finished.</p><div class="chips" role="group" aria-label="Filter sessions">' + chips + '</div>' +
+  return waterHtml() + '<h2 class="view">Open field sessions</h2><p class="hint">Everything workers have been given and not yet finished.</p><div class="chips" role="group" aria-label="Filter sessions">' + chips + '</div>' +
     (list.length ? list.map(taskRow).join('') : '<div class="empty">No sessions match. Use Assign task to give someone work.</div>');
 }
 
@@ -971,14 +1140,14 @@ document.addEventListener('click', e => {
   const doBtn = t.closest('[data-do]'); if (doBtn && S.sheet) { runDo(doBtn); return; }
   if (t.closest('summary')) return;
   const goEl = t.closest('[data-go]'); if (goEl) { go(goEl.dataset.go, goEl.dataset.arg); return; }
-  const tab = t.closest('[data-tab]'); if (tab) { S.tab = tab.dataset.tab; render(); window.scrollTo(0, 0); if (needSync() && Date.now() - S.syncAt > 20000) refresh({sync: true}); return; }
+  const tab = t.closest('[data-tab]'); if (tab) { S.tab = tab.dataset.tab; render(); window.scrollTo(0, 0); if (needSync() && Date.now() - S.syncAt > 20000) refresh({sync: true}); if (S.tab === 'board') loadWater(); return; }
   const f = t.closest('[data-filter]'); if (f) { S.boardFilter = f.dataset.filter; render(); return; }
   const sd = t.closest('[data-scoutdom]'); if (sd) { S.scoutDomain = sd.dataset.scoutdom; render(); return; }
   const ss = t.closest('[data-scoutsev]'); if (ss) { S.scoutSev = Number(ss.dataset.scoutsev); render(); return; }
   const lv = t.closest('[data-logview]'); if (lv) { S.logView = lv.dataset.logview; render(); return; }
   const tg = t.closest('[data-toggle]'); if (tg) { if (tg.dataset.toggle === 'routine') S.showAllRoutine = !S.showAllRoutine; else S.showAllGrowing = !S.showAllGrowing; render(); return; }
   const act = t.closest('[data-act]');
-  if (act) { const a = act.dataset.act; if (a === 'refresh') refresh({sync: true}); else if (a === 'logout') logout(); else if (a === 'scan') startScan(); }
+  if (act) { const a = act.dataset.act; if (a === 'refresh') refresh({sync: true}); else if (a === 'logout') logout(); else if (a === 'scan') startScan(); else if (a === 'water') openWaterSheet(); else if (a === 'wsumretry') loadWater(true); }
 });
 document.addEventListener('change', e => {
   const id = e.target.id;
