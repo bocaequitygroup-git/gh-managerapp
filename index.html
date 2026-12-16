@@ -149,6 +149,9 @@ nav.tabs button[aria-current="page"]{background:var(--leaft);color:var(--leafd);
 .wbay .kv{font-size:14px;margin:4px 0}
 .verbatim{white-space:pre-wrap;background:var(--page);border-radius:6px;padding:6px 8px;margin-top:4px;overflow-wrap:anywhere}
 @media (max-width:360px){.wgrid{grid-template-columns:1fr}}
+.bedpick{display:flex;align-items:center;gap:10px;margin:0;padding:8px 4px;font-weight:600;min-height:44px}
+.bedpick input{width:22px;height:22px;flex:none;margin:0}
+.baygrp{margin:12px 0 2px;font-size:13px;font-weight:700;color:var(--ink2);text-transform:uppercase;letter-spacing:.04em}
 </style>
 </head>
 <body>
@@ -1027,19 +1030,55 @@ const SHEETS = {
     const [bed0, act0] = String(arg || '').split('::');
     const by = {}; D.activities.forEach(a => { (by[a.group] = by[a.group] || []).push(a); });
     const actOpts = Object.keys(by).map(gr => '<optgroup label="' + esc(gr) + '">' + by[gr].map(a => '<option value="' + esc(a.name) + '"' + (a.name === act0 ? ' selected' : '') + '>' + esc((a.id ? a.id + ' - ' : '') + a.name) + '</option>').join('') + '</optgroup>').join('');
-    openSheet('Assign a task', '<label for="dBed">Bed</label><select id="dBed">' + bedOptions(bed0) + '</select><label for="dAct">Activity</label><select id="dAct">' + actOpts + '</select><div id="dHint"></div>' +
-      '<label for="dW">Worker</label><select id="dW">' + workerOptions() + '</select><label for="dDate">Date</label><input id="dDate" type="date" value="' + today() + '"><label for="dNote">Note for the worker, optional</label><textarea id="dNote"></textarea>',
+    // Beds grouped by bay, each with a tick box. One worker can be given several beds in different bays.
+    const bedPicks = first => {
+      const byBay = {}; D.beds.filter(b => b.ok).forEach(b => { (byBay[b.bay] = byBay[b.bay] || []).push(b); });
+      return Object.keys(byBay).sort().map(bay => '<div class="baygrp">' + esc(bayName(bay)) + '</div>' + byBay[bay].map(b => {
+        const c = cohortsOn(b.id).find(x => LIVE.includes(x.stage));
+        return '<label class="bedpick"><input type="checkbox" name="dBed" value="' + esc(b.id) + '"' + (b.id === first ? ' checked' : '') + '><span>' + esc(b.id) + (c ? ' · ' + esc(c.crop) : ' · open') + '</span></label>';
+      }).join('')).join('');
+    };
+    const selectedBeds = () => [...document.querySelectorAll('input[name="dBed"]:checked')].map(e => e.value);
+    openSheet('Assign a task',
+      '<div style="font-weight:700;margin:14px 0 2px">Beds</div><p class="hint">Tick every bed this worker should work on. Beds can be in different bays.</p>' +
+      '<div id="dBeds">' + bedPicks(bed0) + '</div><div id="dCount" class="hint"></div>' +
+      '<label for="dAct">Activity</label><select id="dAct">' + actOpts + '</select><div id="dHint"></div>' +
+      '<label for="dW">Worker</label><select id="dW">' + workerOptions() + '</select><label for="dDate">Date</label><input id="dDate" type="date" value="' + today() + '"><label for="dNote">Note for the worker, optional</label><textarea id="dNote"></textarea>' +
+      '<div id="dResults"></div>',
       cancelBtn + '<button class="btn primary" data-do="ok">Assign task</button>', {
-        ok: async () => { const bed = need(val('dBed'), 'Choose a bed.'), act = need(val('dAct'), 'Choose an activity.'), w = need(val('dW'), 'Choose a worker.');
-          await api('dispatch', {bed, act, w, date: val('dDate') || today(), note: val('dNote')}); return {toast: act + ' assigned to ' + wname(w)}; }
+        ok: async () => {
+          const beds = selectedBeds();
+          if (!beds.length) throw new Error('Tick at least one bed.');
+          const act = need(val('dAct'), 'Choose an activity.'), w = need(val('dW'), 'Choose a worker.');
+          const date = val('dDate') || today(), note = val('dNote');
+          // One dispatch per bed; each bed keeps its own checks (stage, bay, prerequisites).
+          const done = [], failed = [];
+          for (const bed of beds) {
+            try { await api('dispatch', {bed, act, w, date, note}); done.push(bed); }
+            catch (e) { if (!S.token) throw new Error('Your session ended. Sign in again.'); failed.push({bed, why: e.message}); }
+          }
+          if (done.length) await refresh({sync: true});
+          if (!failed.length) return {toast: act + ' assigned to ' + wname(w) + ' on ' + plural(done.length, 'bed')};
+          // Partial: untick the beds that were assigned, keep the rest ticked, and say why each one was not.
+          done.forEach(bed => { const el = document.querySelector('input[name="dBed"][value="' + bed + '"]'); if (el) el.checked = false; });
+          $('#dCount').textContent = plural(selectedBeds().length, 'bed') + ' selected';
+          $('#dResults').innerHTML = '<div class="banner bad" role="alert">' + (done.length ? esc(plural(done.length, 'bed')) + ' assigned. ' : '') + esc(plural(failed.length, 'bed')) + ' not assigned:<ul>' +
+            failed.map(f => '<li><b>' + esc(f.bed) + '</b>: ' + esc(f.why) + '</li>').join('') + '</ul>Fix the problem or leave them ticked, then assign again.</div>';
+          return {keep: true};
+        }
       }, () => {
         const hint = () => {
-          const bed = val('dBed'), a = D.actByName[val('dAct')], ph = a ? a.phase : '', live = cohortsOn(bed).find(c => LIVE.includes(c.stage)); let m = '';
-          if (ph === 'Planting' && !(live && live.stage === 'PRE_PLANTING' && live.ver)) m = 'Planting needs a crop on this bed with the bed verified ready.';
-          if (ph === 'Harvest' && !(live && live.stage === 'HARVEST_READY')) m = 'Harvest needs the crop verified mature first.';
-          $('#dHint').innerHTML = m ? '<div class="note">' + esc(m) + '</div>' : '';
+          const a = D.actByName[val('dAct')], ph = a ? a.phase : '', beds = selectedBeds(), m = [];
+          beds.forEach(bed => {
+            const live = cohortsOn(bed).find(c => LIVE.includes(c.stage));
+            if (ph === 'Planting' && !(live && live.stage === 'PRE_PLANTING' && live.ver)) m.push(bed + ': planting needs a crop here with the bed verified ready.');
+            if (ph === 'Harvest' && !(live && live.stage === 'HARVEST_READY')) m.push(bed + ': harvest needs the crop verified mature first.');
+          });
+          $('#dHint').innerHTML = m.length ? '<div class="note">' + m.map(esc).join('<br>') + '</div>' : '';
+          $('#dCount').textContent = plural(beds.length, 'bed') + ' selected';
         };
-        $('#dBed').addEventListener('change', hint); $('#dAct').addEventListener('change', hint); hint();
+        document.querySelectorAll('input[name="dBed"]').forEach(e => e.addEventListener('change', hint));
+        $('#dAct').addEventListener('change', hint); hint();
       });
   },
   task(sid) {
