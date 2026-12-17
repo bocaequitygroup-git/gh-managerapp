@@ -162,6 +162,9 @@ nav.tabs button[aria-current="page"]{background:var(--leaft);color:var(--leafd);
 .wline{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
 .wline b{font-family:var(--disp);font-size:17px}
 .subh{font-family:var(--disp);font-size:17px;margin:12px 0 2px}
+.bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}
+.bulk .mu{font-size:14px}
+input.vsel{width:24px;height:24px;accent-color:var(--leaf)}
 @media (min-width:760px){ nav.tabs{max-width:720px;left:50%;right:auto;width:720px;transform:translateX(-50%);border-left:3px solid var(--bar);border-right:3px solid var(--bar)} }
 @media (prefers-reduced-motion:reduce){ *{animation:none!important;transition:none!important} }
 .water{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:14px}
@@ -208,7 +211,7 @@ const S = {
   token: null, user: null, tab: 'today', loadedAt: 0, syncAt: 0, sync: null, netErr: '', online: navigator.onLine,
   boardFilter: 'all', lookup: '', scoutBed: '', scoutDomain: '', scoutSev: 0, logWorker: '', logBed: '', logView: 'done',
   showAllRoutine: false, showAllGrowing: false, reassigned: {}, reassignLog: [], sheet: null, refreshing: false, again: false,
-  users: [], loginErr: '', water: {data: null, gh4: null, at: 0, err: '', busy: false}
+  users: [], loginErr: '', vsel: new Set(), water: {data: null, gh4: null, at: 0, err: '', busy: false}
 };
 let D = emptyData();
 
@@ -751,9 +754,12 @@ function viewVerify() {
     return '<article class="row ' + (miss ? 'attn' : 'active') + '" data-go="verifyBed" data-arg="' + esc(c.id) + '"><div class="qrow"><div class="grow"><div class="rowtop"><span class="bed">' + esc(c.bed) + '</span><span class="tag ' + (miss ? 'warn' : 'ok') + '">' + (miss ? plural(miss, 'prep step') + ' missing' : 'Prep done') + '</span></div>' +
       '<div class="act">Verify the bed is ready for ' + esc(c.crop) + '</div><div class="sub">' + (needs.length ? ok + ' of ' + needs.length + ' required prep steps done. ' : '') + 'Planting planned ' + esc(fmtDay(c.dob)) + '. Planting is blocked until you verify.</div></div>' + ICON.chev + '</div></article>';
   }).join('');
+  const selN = v.work.filter(w => S.vsel.has(w.id)).length;
+  const bulkBar = v.work.length ? '<div class="bulk"><button class="btn" type="button" data-vall>' + (selN === v.work.length ? 'Clear selection' : 'Select all') + '</button><span class="mu">' + selN + ' selected</span>' +
+    '<button class="btn primary" type="button" data-vapply' + (selN ? '' : ' disabled') + '>Verify selected (' + selN + ')</button><button class="btn" type="button" data-vapplyall>Verify all (' + v.work.length + ')</button></div>' : '';
   const workRows = v.work.map(w => {
     const open = cohortsOn(w.bed).some(c => c.stage === 'PRE_PLANTING' && !c.ver);
-    return '<article class="row attn" data-go="verifyWork" data-arg="' + esc(w.id) + '"><div class="qrow"><div class="grow"><div class="rowtop"><span class="bed">' + esc(w.bed) + '</span><span class="tag warn">Needs verification</span></div>' +
+    return '<article class="row attn" data-go="verifyWork" data-arg="' + esc(w.id) + '"><div class="qrow"><div style="padding:4px 10px 0 0"><input type="checkbox" class="vsel" data-vsel="' + esc(w.id) + '"' + (S.vsel.has(w.id) ? ' checked' : '') + ' aria-label="Select this work to verify"></div><div class="grow"><div class="rowtop"><span class="bed">' + esc(w.bed) + '</span><span class="tag warn">Needs verification</span></div>' +
       '<div class="act">' + esc(an(w.act)) + '</div><div class="sub">Done by ' + esc(w.worker) + (w.end ? ', ' + esc(fmtStamp(w.end)) : '') + (w.min !== '' && w.min != null ? ', ' + esc(fmtMins(Number(w.min))) : '') + (w.qty ? ', ' + esc(w.qty) : '') + '</div>' +
       '<div class="sub">' + (w.extra ? 'Check this task was done properly.' : /post/i.test(w.phase) ? 'Check this clean-up step was done properly before releasing the bed.' : 'Check the bed is empty, cleared and checked.' + (open ? ' A crop is waiting to be planted here.' : '')) + '</div></div>' + ICON.chev + '</div></article>';
   }).join('');
@@ -799,7 +805,7 @@ function viewVerify() {
   });
   const recentRows = bedBlocks.sort((x, y) => (y.need > 0) - (x.need > 0) || bedNum(x.bed).localeCompare(bedNum(y.bed))).map(x => x.html).join('');
   return '<h2 class="view">Verify</h2><p class="hint">Everything a manager has to sign off, in one place: work workers have finished, beds before planting, crops before harvest, finished harvests and beds ready to release.</p>' +
-    section('Completed work to verify', v.work.length, workRows, 'No finished work is waiting for your verification.') +
+    section('Completed work to verify', v.work.length, bulkBar + workRows, 'No finished work is waiting for your verification.') +
     section('Verify bed ready for planting', v.plant.length + v.readyBeds.length, plantRows + readyRows, 'No bed is waiting to be verified for planting.') +
     section('Verify crop is ready to harvest', v.maturity.length, v.maturity.map(cohortCard).join(''), 'No growing crop has reached its harvest window.') +
     section('Mark harvest finished', v.harvest.length, v.harvest.map(cohortCard).join(''), 'No crop is waiting to be marked harvested.') +
@@ -963,6 +969,18 @@ function openSheet(title, body, foot, handlers, onMount) {
   const first = el.querySelector('.body input:not([type=checkbox]),.body select,.body textarea'); if (first) first.focus(); else el.querySelector('.x').focus();
 }
 function closeSheet() { const el = $('#sheet'); el.hidden = true; el.innerHTML = ''; S.sheet = null; document.body.classList.remove('lock'); }
+async function bulkVerify(mode) {
+  const work = verifyData().work, ids = mode === 'all' ? work.map(w => w.id) : work.map(w => w.id).filter(id => S.vsel.has(id));
+  if (!ids.length) { toast('Select the work to verify first', true); return; }
+  if (mode === 'all' && !confirm('Verify all ' + ids.length + ' finished tasks? Your name is recorded on each one.')) return;
+  toast('Verifying ' + ids.length + ' task' + (ids.length > 1 ? 's' : '') + '...');
+  try {
+    await api('verifyWork', {ids});
+    ids.forEach(id => S.vsel.delete(id));
+    toast('Verified ' + ids.length + ' task' + (ids.length > 1 ? 's' : ''));
+    await refresh({sync: true});
+  } catch (e) { toast(e.message, true); await refresh({sync: true}); }
+}
 async function runDo(btn) {
   const h = S.sheet && S.sheet.handlers[btn.dataset.do]; if (!h) return;
   const err = $('#sheetErr'), label = btn.textContent;
@@ -1227,6 +1245,9 @@ document.addEventListener('click', e => {
   const close = t.closest('[data-close]'); if (close) { closeSheet(); return; }
   const doBtn = t.closest('[data-do]'); if (doBtn && S.sheet) { runDo(doBtn); return; }
   if (t.closest('summary')) return;
+  const vsel = t.closest('[data-vsel]'); if (vsel) { const k = vsel.dataset.vsel; if (S.vsel.has(k)) S.vsel.delete(k); else S.vsel.add(k); render(); return; }
+  const vall = t.closest('[data-vall]'); if (vall) { const ids = verifyData().work.map(w => w.id); S.vsel = S.vsel.size === ids.length ? new Set() : new Set(ids); render(); return; }
+  const vap = t.closest('[data-vapply],[data-vapplyall]'); if (vap) { bulkVerify(vap.hasAttribute('data-vapplyall') ? 'all' : 'selected'); return; }
   const goEl = t.closest('[data-go]'); if (goEl) { go(goEl.dataset.go, goEl.dataset.arg); return; }
   const tab = t.closest('[data-tab]'); if (tab) { S.tab = tab.dataset.tab; if (tab.dataset.logview) S.logView = tab.dataset.logview; render(); window.scrollTo(0, 0); if (needSync() && Date.now() - S.syncAt > 20000) refresh({sync: true}); if (S.tab === 'today' || S.tab === 'board') loadWater(); return; }
   const f = t.closest('[data-filter]'); if (f) { S.boardFilter = f.dataset.filter; render(); return; }
