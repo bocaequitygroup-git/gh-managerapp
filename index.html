@@ -152,6 +152,16 @@ nav.tabs button[aria-current="page"]{background:var(--leaft);color:var(--leafd);
 .mtile svg{width:26px;height:26px;color:var(--leaf)}
 .mtile b{font-size:17px}
 .mtile span{font-size:13px;color:var(--ink2)}
+.water{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 12px;margin-bottom:12px}
+.water>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px;min-height:44px;padding:4px 0}
+.water>summary::-webkit-details-marker{display:none}
+.water>summary b{font-family:var(--disp);font-size:19px}
+.water>summary .sub{font-size:14px}
+.water>summary::after{content:'\25BE';margin-left:4px;color:var(--ink2)}
+.water[open]>summary::after{content:'\25B4'}
+.wline{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
+.wline b{font-family:var(--disp);font-size:17px}
+.subh{font-family:var(--disp);font-size:17px;margin:12px 0 2px}
 @media (min-width:760px){ nav.tabs{max-width:720px;left:50%;right:auto;width:720px;transform:translateX(-50%);border-left:3px solid var(--bar);border-right:3px solid var(--bar)} }
 @media (prefers-reduced-motion:reduce){ *{animation:none!important;transition:none!important} }
 .water{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:14px}
@@ -546,15 +556,9 @@ const wBayInfo = bay => {
 function waterBayCards() {
   const by = (S.water.data && S.water.data.byBay) || {};
   return W_BAYS.map(bay => {
-    const b = by[bay] || {}, runs = Number(g(b, 'runs')) || 0, info = wBayInfo(bay);
-    const cpg = g(b, 'fertigationCostPerGal');
-    return '<article class="wbay"><div class="rowtop"><span class="bed">' + esc(bay) + '</span><span class="sub">' + esc(bayName(bay)) + '</span></div>' +
-      (runs ? kv([['Runs', runs], ['Volume', wGal(g(b, 'volumeGal'))], ['Nutrient cost', wMoney(g(b, 'nutrientCost'))],
-        ['pH adjuster cost', wMoney(g(b, 'pHAdjusterCost', 'phAdjusterCost'))], ['Total input cost', wMoney(g(b, 'totalInputCost'))],
-        ['Cost per gallon', cpg == null || cpg === '' ? 'n/a' : '$' + Number(cpg).toFixed(4)]])
-        : '<div class="sub">No runs logged this season.</div>') +
-      '<div class="sub">Infrastructure: ' + esc(info.infra || 'not recorded') + '</div>' +
-      '<div class="sub">Profile: ' + esc(info.prof || 'not recorded') + '</div></article>';
+    const b = by[bay] || {}, runs = Number(g(b, 'runs')) || 0;
+    const detail = runs ? runs + (runs === 1 ? ' run' : ' runs') + ' · ' + wGal(g(b, 'volumeGal')) + ' · ' + wMoney(g(b, 'totalInputCost')) : 'No runs this season';
+    return '<div class="wline"><b>' + esc(bay) + '</b><span class="sub">' + detail + '</span></div>';
   }).join('');
 }
 function gh4Html() {
@@ -575,17 +579,21 @@ function gh4Html() {
       '<div class="act">Issue: ' + esc(g(x, 'cat', 'category', 'Category') || 'Irrigation or fertigation') + '</div>' +
       (note ? '<div class="verbatim">' + esc(note) + '</div>' : '') + '</article>';
   });
-  return section('Irrigation and fertigation findings', scouts.length + issues.length, scoutRows.concat(issueRows).join(''),
-    g4 ? 'No irrigation or fertigation findings or issues on record.' : 'The findings summary has not loaded yet.');
+  const nF = scouts.length + issues.length, headF = '<h3 class="subh">Irrigation and fertigation findings' + (nF ? ' · ' + nF : '') + '</h3>';
+  if (!g4) return headF + '<p class="sub">The findings summary has not loaded yet.</p>';
+  return headF + (nF ? scoutRows.concat(issueRows).join('') : '<p class="sub">No irrigation or fertigation findings or issues on record.</p>');
 }
 function waterHtml() {
-  const w = S.water, d = w.data, season = d && d.seasonLabel ? ' · ' + esc(d.seasonLabel) : '';
+  const w = S.water, d = w.data;
+  const bays = d && d.byBay ? W_BAYS.map(x => d.byBay[x] || {}) : [];
+  const runs = bays.reduce((n, x) => n + (Number(g(x, 'runs')) || 0), 0);
+  const line = !d ? (w.err ? 'could not load' : 'loading') : runs + (runs === 1 ? ' run' : ' runs') + ' · ' + wGal(g(d, 'galSeason')) + ' · ' + wMoney(g(d, 'costSeason'));
   let body;
   if (w.err && !d) body = '<div class="banner bad" role="alert">' + esc(w.err) + ' <button class="btn sm" data-act="wsumretry">Retry</button></div>';
   else if (!d) body = '<div class="empty">Loading water totals.</div>';
-  else body = '<div class="wgrid">' + waterBayCards() + '</div><p class="hint">Cost per gallon = (nutrient + pH adjuster) / volume. Utility water charges are not included.</p>' + gh4Html();
+  else body = waterBayCards() + '<p class="hint" style="margin:8px 0 0">Cost per gallon = (nutrient + pH adjuster) / volume. Utility water charges are not included.</p>' + gh4Html();
   if (w.err && d) body = '<div class="banner bad" role="alert">' + esc(w.err) + ' Showing the last totals.</div>' + body;
-  return '<section class="water"><h2 class="sec">Water and fertigation' + season + '</h2>' + body + '</section>';
+  return '<details class="water"' + (S.waterOpen ? ' open' : '') + '><summary><b>Water and fertigation</b><span class="sub">' + esc((d && d.seasonLabel ? d.seasonLabel + ' · ' : '') + line) + '</span></summary>' + body + '</details>';
 }
 
 /* ----- log a water run ----- */
@@ -1209,6 +1217,7 @@ function stopScan() { scanning = false; if (scanStream) scanStream.getTracks().f
 $('#scanStop').addEventListener('click', stopScan);
 
 /* ---------- global events ---------- */
+document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('water')) S.waterOpen = e.target.open; }, true);
 document.addEventListener('click', e => {
   const t = e.target;
   const close = t.closest('[data-close]'); if (close) { closeSheet(); return; }
