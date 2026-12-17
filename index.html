@@ -165,6 +165,11 @@ nav.tabs button[aria-current="page"]{background:var(--leaft);color:var(--leafd);
 .bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}
 .bulk .mu{font-size:14px}
 input.vsel{width:24px;height:24px;accent-color:var(--leaf)}
+.tt{margin:6px 0 10px;flex-wrap:wrap}
+.row.cq{padding:9px 12px}
+.row.cq .act{font-size:16px;font-weight:600}
+.row.cq .sub{font-size:13px;margin-top:0;line-height:1.3}
+.row.cq .bed{font-size:14px;margin-bottom:0}
 @media (min-width:760px){ nav.tabs{max-width:720px;left:50%;right:auto;width:720px;transform:translateX(-50%);border-left:3px solid var(--bar);border-right:3px solid var(--bar)} }
 @media (prefers-reduced-motion:reduce){ *{animation:none!important;transition:none!important} }
 .water{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:14px}
@@ -706,23 +711,28 @@ function viewBoard() {
   const list = all.filter(t => S.boardFilter === 'all' || t.kind === S.boardFilter).sort((a, b) => rank[a.kind] - rank[b.kind] || a.bed.localeCompare(b.bed));
   const chips = [['all', 'All'], ['active', 'Working'], ['paused', 'Paused'], ['wait', 'Not started']].map(([k, l]) =>
     '<button class="chip" data-filter="' + k + '" aria-pressed="' + (S.boardFilter === k) + '">' + l + ' ' + n(k) + '</button>').join('');
-  return waterHtml() + '<h2 class="view">Open field sessions</h2><p class="hint">Everything workers have been given and not yet finished.</p><div class="chips" role="group" aria-label="Filter sessions">' + chips + '</div>' +
-    (list.length ? list.map(taskRow).join('') : '<div class="empty">No sessions match. Use Assign task to give someone work.</div>');
+  return '<h2 class="view">Open field sessions</h2><p class="hint">Everything workers have been given and not yet finished.</p><div class="chips" role="group" aria-label="Filter sessions">' + chips + '</div>' +
+    (list.length ? list.map(taskRow).join('') : '<div class="empty">No sessions match. Use Assign task to give someone work.</div>') + waterHtml();
 }
 
 /* Today */
 function queueRow(i) {
-  return '<article class="row ' + i.pri + '" data-go="' + i.go + '" data-arg="' + esc(i.arg) + '"><div class="qrow"><div class="grow">' + (i.bed ? '<div class="bed">' + esc(i.bed) + '</div>' : '') +
+  return '<article class="row cq ' + i.pri + '" data-go="' + i.go + '" data-arg="' + esc(i.arg) + '"><div class="qrow"><div class="grow">' + (i.bed ? '<div class="bed">' + esc(i.bed) + '</div>' : '') +
     '<div class="act">' + esc(i.title) + '</div><div class="sub">' + esc(i.detail) + '</div></div>' + ICON.chev + '</div></article>';
 }
 function viewToday() {
   const q = buildQueue(), by = k => q.filter(i => i.pri === k);
   const must = by('must'), attn = by('attn'), rout = by('routine');
+  const tab = S.todayTab || (must.length ? 'todo' : 'sessions');
+  const seg = [['sessions', 'Sessions', D.tasks.length], ['todo', 'To do', must.length], ['attention', 'Attention', attn.length], ['routine', 'Routine', rout.length]]
+    .map(([k, l, n]) => '<button class="chip' + (tab === k ? ' on' : '') + '" type="button" data-tt="' + k + '" aria-pressed="' + (tab === k) + '">' + l + ' ' + n + '</button>').join('');
   const shown = S.showAllRoutine ? rout : rout.slice(0, 8);
-  return opsHtml() + viewBoard() + '<h2 class="view">What needs you</h2><p class="hint">' + fmtDay(today()) + '. Built from what is waiting on you right now.</p>' +
-    section('Must do', must.length, must.map(queueRow).join(''), 'Nothing urgent. Check Attention next.') +
-    section('Attention', attn.length, attn.map(queueRow).join(''), 'Nothing needs attention.') +
-    section('Routine', rout.length, shown.map(queueRow).join('') + (rout.length > 8 ? '<button class="btn" data-toggle="routine" style="width:100%">' + (S.showAllRoutine ? 'Show fewer' : 'Show all ' + rout.length) + '</button>' : ''), 'No routine items.');
+  let body;
+  if (tab === 'sessions') body = viewBoard();
+  else if (tab === 'todo') body = section('Must do', must.length, must.map(queueRow).join(''), 'Nothing urgent. Check Attention next.');
+  else if (tab === 'attention') body = section('Attention', attn.length, attn.map(queueRow).join(''), 'Nothing needs attention.');
+  else body = section('Routine', rout.length, shown.map(queueRow).join('') + (rout.length > 8 ? '<button class="btn" data-toggle="routine" style="width:100%">' + (S.showAllRoutine ? 'Show fewer' : 'Show all ' + rout.length) + '</button>' : ''), 'No routine items.');
+  return opsHtml() + '<div class="chips tt" role="group" aria-label="Today sections">' + seg + '</div>' + body;
 }
 
 /* Verify: everything a manager has to sign off, in one place */
@@ -1245,6 +1255,7 @@ document.addEventListener('click', e => {
   const close = t.closest('[data-close]'); if (close) { closeSheet(); return; }
   const doBtn = t.closest('[data-do]'); if (doBtn && S.sheet) { runDo(doBtn); return; }
   if (t.closest('summary')) return;
+  const tt = t.closest('[data-tt]'); if (tt) { S.todayTab = tt.dataset.tt; render(); window.scrollTo(0, 0); return; }
   const vsel = t.closest('[data-vsel]'); if (vsel) { const k = vsel.dataset.vsel; if (S.vsel.has(k)) S.vsel.delete(k); else S.vsel.add(k); render(); return; }
   const vall = t.closest('[data-vall]'); if (vall) { const ids = verifyData().work.map(w => w.id); S.vsel = S.vsel.size === ids.length ? new Set() : new Set(ids); render(); return; }
   const vap = t.closest('[data-vapply],[data-vapplyall]'); if (vap) { bulkVerify(vap.hasAttribute('data-vapplyall') ? 'all' : 'selected'); return; }
