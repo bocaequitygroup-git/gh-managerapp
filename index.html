@@ -705,34 +705,44 @@ function taskRow(t) {
     (from ? '<div class="strip swap">Reassigned from ' + esc(wname(from)) + (sw && sw.at ? ', ' + esc(fmtStamp(sw.at)) : '') + (sw && sw.note ? ': ' + esc(sw.note) : '') + '</div>' : '') +
     '<div class="btns"><button class="btn sm" data-go="reassign" data-arg="' + esc(t.sid) + '">Reassign</button><button class="btn sm primary" data-go="closeTask" data-arg="' + esc(t.sid) + '">Close task</button></div></article>';
 }
-/* Workers sharing one activity on one bed show as a single card with progress. */
-function finishedFor(L) {
+/* Workers sharing one activity on one bed show as a single card with progress. Each worker's finished portion is verified on its own
+   (Verify portion): the other workers keep working and no session is closed. */
+function finishedFor(L, work) {
+  const bed = L[0].bed, act = L[0].act;
   const since = Math.min(...L.map(t => new Date(t.date + 'T00:00:00').getTime()).filter(x => !isNaN(x)));
-  return (D.pendingWork || []).filter(w => w.bed === L[0].bed && w.act === L[0].act && (!isFinite(since) || !w.end || w.end >= since));
+  const inWin = x => !isFinite(since) || !x.end || x.end >= since - 6e4;
+  const pend = (work || verifyData().work).filter(w => w.bed === bed && w.act === act && inWin(w)).map(w => ({id: w.id, worker: w.worker, end: w.end, min: w.min, ver: false, by: ''}));
+  const have = new Set(pend.map(x => x.id));
+  const done = S.sync ? S.sync.log.filter(l => l.id && !have.has(l.id) && !l.ovr && l.bed === bed && l.act === act && inWin(l) && logVerified(l))
+    .map(l => ({id: l.id, worker: l.worker, end: l.end, min: l.min, ver: true, by: (logVerified(l) || {}).by || ''})) : [];
+  return pend.concat(done).sort((x, y) => (x.end || 0) - (y.end || 0));
 }
 function groupCard(L, fin) {
   const t0 = L[0], kind = ['paused', 'active', 'wait'].find(k => L.some(t => t.kind === k)), label = {active: 'In progress', paused: 'Paused', wait: 'Not started'};
-  const total = L.length + fin.length, ring = c => '<span aria-hidden="true">' + c + '</span> ';
-  return '<article class="row ' + kind + '"><div class="rowtop"><span class="bed">' + esc(t0.bed) + '</span><span class="tag ' + kind + '">' + label[kind] + '</span></div>' +
+  const total = L.length + fin.length, ring = c => '<span aria-hidden="true">' + c + '</span> ', nWait = fin.filter(w => !w.ver).length;
+  const co = cohortsOn(t0.bed).find(c => LIVE.includes(c.stage)), line = 'border-top:1px solid var(--line);margin-top:8px;padding-top:8px';
+  return '<article class="row ' + (nWait ? 'attn' : kind) + '"><div class="rowtop"><span class="bed">' + esc(t0.bed) + (co ? ' &middot; ' + esc(co.id) + ' &middot; ' + esc(co.crop) : '') + '</span><span class="tag ' + kind + '">' + label[kind] + '</span></div>' +
     '<div class="act">' + esc(an(t0.act)) + '</div><div class="facts"><b>Worker progress</b><b>' + fin.length + ' / ' + total + '</b></div>' +
     '<progress max="' + total + '" value="' + fin.length + '" style="width:100%;accent-color:var(--leaf)" aria-label="Workers finished"></progress>' +
-    fin.map(w => '<div class="facts">' + '<b>' + ring('&#10003;') + esc(w.worker) + '</b><span>Finished, awaiting check</span></div>').join('') +
+    fin.map(w => '<div style="' + line + '"><div class="facts"><b>' + ring('&#10003;') + esc(w.worker) + '</b><span class="tag ' + (w.ver ? 'ok' : 'warn') + '">' + (w.ver ? 'Verified' : 'Awaiting verification') + '</span></div>' +
+      '<div class="sub">Completed portion' + (w.end ? ' &middot; ' + esc(fmtTime(w.end)) : '') + (w.min !== '' && w.min != null ? ' &middot; ' + esc(fmtMins(Number(w.min))) : '') + (w.ver && w.by ? ' &middot; verified by ' + esc(w.by) : '') + '</div>' +
+      (w.ver ? '' : '<div class="btns"><button class="btn sm primary" data-go="verifyWork" data-arg="' + esc(w.id) + '">Verify portion</button></div>') + '</div>').join('') +
     L.map(t => {
       const m = minsNow(t), sw = (D.swaps || []).find(x => x.sid === t.sid) || S.reassignLog.find(x => x.sid === t.sid), from = (sw && sw.from) || t.rf || (S.reassigned[t.sid] || {}).from;
-      return '<div style="border-top:1px solid var(--line);margin-top:8px;padding-top:8px"><div class="facts" data-go="task" data-arg="' + esc(t.sid) + '" style="cursor:pointer"><b>' + ring('&#9675;') + esc(wname(t.w)) + '</b><span>' +
-        esc(label[t.kind] + (t.kind === 'wait' ? ', assigned ' + fmtDay(t.date) : (m === '' ? '' : ', ' + fmtMins(m) + ' worked'))) + '</span></div>' +
+      return '<div style="' + line + '"><div class="facts" data-go="task" data-arg="' + esc(t.sid) + '" style="cursor:pointer"><b>' + ring('&#9675;') + esc(wname(t.w)) + '</b><span class="tag ' + (t.kind === 'paused' ? 'paused' : t.kind === 'active' ? 'active' : 'wait') + '">' + label[t.kind] + '</span></div>' +
+        '<div class="sub">' + esc(t.kind === 'wait' ? 'Assigned ' + fmtDay(t.date) : (m === '' ? 'Started' : 'Started, ' + fmtMins(m) + ' worked')) + '</div>' +
         (t.kind === 'paused' ? '<div class="strip pause">Paused: ' + esc(t.pr || 'no reason given') + '</div>' : '') +
         (from ? '<div class="strip swap">Reassigned from ' + esc(wname(from)) + (sw && sw.note ? ': ' + esc(sw.note) : '') + '</div>' : '') +
-        '<div class="btns"><button class="btn sm" data-go="reassign" data-arg="' + esc(t.sid) + '">Reassign</button><button class="btn sm primary" data-go="closeTask" data-arg="' + esc(t.sid) + '">Close task</button></div></div>';
+        '<div class="btns"><button class="btn sm" data-go="reassign" data-arg="' + esc(t.sid) + '">Reassign</button><button class="btn sm" data-go="closeTask" data-arg="' + esc(t.sid) + '">Close session</button></div></div>';
     }).join('') + '</article>';
 }
 function boardCards(list) {
-  const seen = new Set();
+  const seen = new Set(), work = verifyData().work;
   return list.map(t => {
     const key = t.bed + '|' + t.act;
     if (seen.has(key)) return '';
     seen.add(key);
-    const L = D.tasks.filter(x => x.bed === t.bed && x.act === t.act), fin = finishedFor(L);
+    const L = D.tasks.filter(x => x.bed === t.bed && x.act === t.act), fin = finishedFor(L, work);
     return L.length + fin.length > 1 ? groupCard(L, fin) : taskRow(t);
   }).join('');
 }
@@ -1063,7 +1073,7 @@ const SHEETS = {
     const phase = w.phase || (D.actByName[w.act] || {}).phase || '';
     const post = /post/i.test(phase), cs = (post || w.extra) ? null : cohortsOn(w.bed).find(c => c.stage === 'PRE_PLANTING' && !c.ver);
     openSheet('Verify completed work', kv([['Bed', w.bed], ['Activity', w.act], ['Done by', w.worker], ['Finished', w.end ? fmtStamp(w.end) : ''], ['Time spent', fmtMins(Number(w.min))], ['Quantity', w.qty]]) +
-      '<p class="hint">' + (w.extra ? 'This task is not a required gate step. Confirm it was done properly; your sign-off is recorded in the activity log.' : post ? 'Confirm this step was done properly. Verifying turnover later also signs off any step you leave open.' : 'Confirm the work was done properly and the bed is empty, cleared and checked.') + '</p><label for="wvNote">Note (optional)</label><textarea id="wvNote"></textarea>',
+      '<p class="hint">' + (tasksOn(w.bed).some(t => t.act === w.act) ? 'Other workers are still on this activity. Verifying this portion does not close their sessions; verify each of them when they finish. ' : '') + (w.extra ? 'This task is not a required gate step. Confirm it was done properly; your sign-off is recorded in the activity log.' : post ? 'Confirm this step was done properly. Verifying turnover later also signs off any step you leave open.' : 'Confirm the work was done properly and the bed is empty, cleared and checked.') + '</p><label for="wvNote">Note (optional)</label><textarea id="wvNote"></textarea>',
       cancelBtn + (cs ? '<button class="btn" data-do="bed">Verify bed ready for ' + esc(cs.crop) + '</button>' : '') + '<button class="btn primary" data-do="ok">Verify work</button>', {
         ok: async () => { await api('verifyWork', {id: w.id, note: val('wvNote')}); return {toast: w.act + ' on ' + w.bed + ' verified'}; },
         bed: async () => ({open: ['verifyBed', cs.id]})
