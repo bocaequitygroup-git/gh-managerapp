@@ -316,7 +316,7 @@ function normLoad(r) {
   d.workers = (g(r, 'workers') || []).map(w => ({id: String(g(w, 'id', 'Worker_ID')), name: g(w, 'name', 'Name') || g(w, 'id')}));
   d.swaps = (g(r, 'swaps') || []).map(x => ({sid: String(g(x, 'sid') || ''), bed: g(x, 'bed') || '', act: g(x, 'act') || '', from: String(g(x, 'from') || ''), to: String(g(x, 'to') || ''),
     by: g(x, 'by') || '', note: g(x, 'note') || '', at: g(x, 'at') || null})).sort((a, b) => (b.at || 0) - (a.at || 0));
-  d.pendingWork = (g(r, 'pendingWork') || []).map(w => ({phase: g(w, 'phase') || '', id: String(g(w, 'id')), bed: String(g(w, 'bed') || ''), act: g(w, 'act') || '', worker: g(w, 'worker') || '', end: g(w, 'end') || null, min: g(w, 'min'), qty: g(w, 'qty') || '', cohort: g(w, 'cohort') || ''}));
+  d.pendingWork = (g(r, 'pendingWork') || []).map(w => ({phase: g(w, 'phase') || '', id: String(g(w, 'id')), bed: String(g(w, 'bed') || ''), act: g(w, 'act') || '', worker: g(w, 'worker') || '', end: g(w, 'end') || null, min: g(w, 'min'), qty: g(w, 'qty') || '', cohort: g(w, 'cohort') || '', budget: g(w, 'budget')}));
   d.done = g(r, 'done') || {};
   d.gates = g(r, 'gates') || [];
   d.history = g(r, 'history') || [];
