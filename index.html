@@ -183,7 +183,24 @@ input.vsel{width:24px;height:24px;accent-color:var(--leaf)}
 .bedpick input{width:22px;height:22px;flex:none;margin:0}
 .baygrp{margin:12px 0 2px;font-size:13px;font-weight:700;color:var(--ink2);text-transform:uppercase;letter-spacing:.04em}
 </style>
-</head>
+<style>.vcw-head{display:flex;align-items:center;justify-content:space-between;background:#1f4d36;color:#fff;border-radius:10px;padding:12px 14px;font-size:17px;font-weight:800;margin:10px 0}
+.vcw-count{background:#dff0e4;color:#1f4d36;border-radius:99px;padding:1px 10px;font-size:13px}
+.vcw-bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 12px}
+.vcw-btn{border:1.5px solid #1f4d36;background:#fff;color:#1f4d36;border-radius:10px;padding:8px 14px;font:inherit;font-weight:700;cursor:pointer}
+.vcw-go{background:#2e7d32;border-color:#2e7d32;color:#fff}.vcw-go:disabled{opacity:.45;cursor:default}
+.vcw-sel{font-size:13px;color:#5d6d64}
+.vcw-list{display:grid;gap:10px}
+.vcw-card{display:flex;gap:12px;align-items:stretch;background:#fff;border:1px solid #d3ddd5;border-left:5px solid #d9872b;border-radius:10px;padding:12px;cursor:pointer}
+.vcw-check{padding-top:6px}.vcw-check input{width:20px;height:20px}
+.vcw-main{flex:1;min-width:0;display:grid;gap:4px}
+.vcw-title{font-weight:800;font-size:15px}
+.vcw-bed{font-size:13px;color:#5d6d64}
+.vcw-pill{justify-self:start;border:1.5px solid #c77700;color:#9a5a00;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:700}
+.vcw-desc{font-size:13px;color:#1b2a22}
+.vcw-meta{font-size:12.5px;color:#5d6d64}.vcw-meta b{color:#1b2a22}
+.vcw-box{flex:none;width:76px;border-radius:10px;background:#e4ede6;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:6px;font-size:13px}
+.vcw-box b{font-size:13px}.vcw-box small{color:#5d6d64;font-size:11.5px}
+</style></head>
 <body>
 <div id="app"></div>
 <div id="sheet" hidden></div>
@@ -806,14 +823,20 @@ function viewVerify() {
       '<div class="act">Verify the bed is ready for ' + esc(c.crop) + '</div><div class="sub">' + (needs.length ? ok + ' of ' + needs.length + ' required prep steps done. ' : '') + 'Planting planned ' + esc(fmtDay(c.dob)) + '. Planting is blocked until you verify.</div></div>' + ICON.chev + '</div></article>';
   }).join('');
   const selN = v.work.filter(w => S.vsel.has(w.id)).length;
-  const bulkBar = v.work.length ? '<div class="bulk"><button class="btn" type="button" data-vall>' + (selN === v.work.length ? 'Clear selection' : 'Select all') + '</button><span class="mu">' + selN + ' selected</span>' +
-    '<button class="btn primary" type="button" data-vapply' + (selN ? '' : ' disabled') + '>Verify selected (' + selN + ')</button><button class="btn" type="button" data-vapplyall>Verify all (' + v.work.length + ')</button></div>' : '';
+  const bulkBar = v.work.length ? '<div class="vcw-bulk"><button class="vcw-btn" type="button" data-vall>' + (selN === v.work.length ? 'Clear selection' : 'Select all') + '</button>' +
+    '<span class="vcw-sel">' + selN + ' selected</span><button class="vcw-btn vcw-go" type="button" data-vapply' + (selN ? '' : ' disabled') + '>Verify selected (' + selN + ')</button></div>' : '';
   const workRows = v.work.map(w => {
     const open = cohortsOn(w.bed).some(c => c.stage === 'PRE_PLANTING' && !c.ver);
-    return '<article class="row attn" data-go="verifyWork" data-arg="' + esc(w.id) + '"><div class="qrow"><div style="padding:4px 10px 0 0"><input type="checkbox" class="vsel" data-vsel="' + esc(w.id) + '"' + (S.vsel.has(w.id) ? ' checked' : '') + ' aria-label="Select this work to verify"></div><div class="grow"><div class="rowtop"><span class="bed">' + esc(w.bed) + '</span><span class="tag warn">Needs verification</span></div>' +
-      '<div class="act">' + esc(an(w.act)) + '</div><div class="sub">Done by ' + esc(w.worker) + (w.end ? ', ' + esc(fmtStamp(w.end)) : '') + (w.min !== '' && w.min != null ? ', ' + esc(fmtMins(Number(w.min))) : '') + (w.qty ? ', ' + esc(w.qty) : '') + '</div>' +
-      '<div class="sub">' + (w.extra ? 'Check this task was done properly.' : /post/i.test(w.phase) ? 'Check this clean-up step was done properly before releasing the bed.' : 'Check the bed is empty, cleared and checked.' + (open ? ' A crop is waiting to be planted here.' : '')) + '</div></div>' + ICON.chev + '</div></article>';
+    const bay = 'Bay ' + (String(w.bed).split('-')[1] || '');
+    const desc = w.extra ? 'Check this task was done properly.' : /post/i.test(w.phase) ? 'Check this clean-up step was done properly before releasing the bed.' : 'Check the bed is empty, cleared and checked.' + (open ? ' A crop is waiting to be planted here.' : '');
+    const meta = 'Completed by <b>' + esc(w.worker) + '</b>' + (w.end ? ' &middot; ' + esc(fmtStamp(w.end)) : '') + (w.min !== '' && w.min != null ? ' &middot; ' + esc(fmtMins(Number(w.min))) : '') + (w.qty ? ' &middot; ' + esc(w.qty) : '');
+    return '<article class="vcw-card" data-go="verifyWork" data-arg="' + esc(w.id) + '"><div class="vcw-check"><input type="checkbox" class="vsel" data-vsel="' + esc(w.id) + '"' + (S.vsel.has(w.id) ? ' checked' : '') + ' aria-label="Select this work to verify"></div>' +
+      '<div class="vcw-main"><div class="vcw-title">' + esc(an(w.act)) + '</div><div class="vcw-bed">Bed ' + esc(w.bed) + ' &middot; ' + esc(bay) + '</div>' +
+      '<span class="vcw-pill">Waiting for your sign-off</span><div class="vcw-desc">' + esc(desc) + '</div><div class="vcw-meta">' + meta + '</div></div>' +
+      '<div class="vcw-box"><b>' + esc(w.bed) + '</b><small>' + esc(bay) + '</small></div></article>';
   }).join('');
+  const workBlock = '<div class="vcw-head"><span>Activities to verify</span><span class="vcw-count">' + v.work.length + '</span></div>' + bulkBar +
+    (v.work.length ? '<div class="vcw-list">' + workRows + '</div>' : '<div class="empty">No finished work is waiting for your verification.</div>');
   const STEP_TAG = {VERIFIED: ['ok', 'Verified'], DONE: ['warn', 'Done, awaiting verification'], IN_PROGRESS: ['info', 'In progress'], ASSIGNED: ['info', 'Assigned'], OPEN: ['warn', 'Not done']}, NOT_DONE = ['warn', 'Not done'];
   const releaseRows = v.release.map(bed => {
     const cs = cohortsOn(bed).filter(c => c.stage === 'HARVEST_COMPLETE' || c.stage === 'TERMINATED');
@@ -856,7 +879,7 @@ function viewVerify() {
   });
   const recentRows = bedBlocks.sort((x, y) => (y.need > 0) - (x.need > 0) || bedNum(x.bed).localeCompare(bedNum(y.bed))).map(x => x.html).join('');
   return '<h2 class="view">Verify</h2><p class="hint">Everything a manager has to sign off, in one place: work workers have finished, beds before planting, crops before harvest, finished harvests and beds ready to release.</p>' +
-    section('Completed work to verify', v.work.length, bulkBar + workRows, 'No finished work is waiting for your verification.') +
+    workBlock +
     section('Verify bed ready for planting', v.plant.length + v.readyBeds.length, plantRows + readyRows, 'No bed is waiting to be verified for planting.') +
     section('Verify crop is ready to harvest', v.maturity.length, v.maturity.map(cohortCard).join(''), 'No growing crop has reached its harvest window.') +
     section('Mark harvest finished', v.harvest.length, v.harvest.map(cohortCard).join(''), 'No crop is waiting to be marked harvested.') +
