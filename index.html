@@ -223,14 +223,14 @@ input.vsel{width:24px;height:24px;accent-color:var(--leaf)}
 
    SETUP: deploy Code_GH.gs as a Web app (Execute as: Me, Who has access: Anyone),
    then paste the /exec URL between the quotes below.
-   Set to the GH SCRIPT deployment (version 4). Leave it empty to run in demo mode with built-in sample data (PIN 1234).
+   Set to the GH SCRIPT deployment (version 4). Leave it empty to run in demo mode with built-in sample data (any 4 to 8 digit PIN).
    ==================================================================================== */
-const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxI5EoHK-uRAthC9-V6X1xkXaNvGJYuBmOyI4ox7xeNiTw6rmRPA6mWbw01wKzTbtw5Aw/exec';
+const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxbukcrEuHnzMVhf6j3BEjOCo-GR_h3oq6RRMTVqNki0eXf1imSWwXyKX3s1S-SndVXsA/exec';   // the NEW GH deployment's /exec URL (Code_GH.gs, build phase3 or later)
 const REQUEST_TIMEOUT_MS = 60000;
 const BOARD_REFRESH_MS = 60000;
 
 const MANAGER_ROLES = ['manager', 'founder', 'owner'];
-const DEMO = !WEB_APP_URL;
+const DEMO = !/^https:\/\/script\.google\.com\/macros\//.test(WEB_APP_URL);   // demo until a real /exec URL is pasted
 
 /* ---------- state (the session token lives only here, in memory) ---------- */
 const S = {
@@ -316,7 +316,7 @@ function normLoad(r) {
   d.workers = (g(r, 'workers') || []).map(w => ({id: String(g(w, 'id', 'Worker_ID')), name: g(w, 'name', 'Name') || g(w, 'id')}));
   d.swaps = (g(r, 'swaps') || []).map(x => ({sid: String(g(x, 'sid') || ''), bed: g(x, 'bed') || '', act: g(x, 'act') || '', from: String(g(x, 'from') || ''), to: String(g(x, 'to') || ''),
     by: g(x, 'by') || '', note: g(x, 'note') || '', at: g(x, 'at') || null})).sort((a, b) => (b.at || 0) - (a.at || 0));
-  d.pendingWork = (g(r, 'pendingWork') || []).map(w => ({phase: g(w, 'phase') || '', id: String(g(w, 'id')), bed: String(g(w, 'bed') || ''), act: g(w, 'act') || '', worker: g(w, 'worker') || '', end: g(w, 'end') || null, min: g(w, 'min'), qty: g(w, 'qty') || '', cohort: g(w, 'cohort') || '', budget: g(w, 'budget')}));
+  d.pendingWork = (g(r, 'pendingWork') || []).map(w => ({phase: g(w, 'phase') || '', id: String(g(w, 'id')), bed: String(g(w, 'bed') || ''), act: g(w, 'act') || '', worker: g(w, 'worker') || '', end: g(w, 'end') || null, min: g(w, 'min'), qty: g(w, 'qty') || '', cohort: g(w, 'cohort') || '', budget: g(w, 'budget'), verifiable: g(w, 'verifiable') !== false, portionStatus: g(w, 'portionStatus') || ''}));
   d.done = g(r, 'done') || {};
   d.gates = g(r, 'gates') || [];
   d.history = g(r, 'history') || [];
@@ -521,7 +521,7 @@ function loginHtml() {
     '<label for="lpin">PIN</label><input id="lpin" type="password" inputmode="numeric" autocomplete="off" required>' +
     '<p class="err" id="lerr" role="alert"' + (S.loginErr ? '' : ' hidden') + '>' + esc(S.loginErr) + '</p>' +
     '<button class="btn primary" type="submit" id="lgo">Sign in</button></form>' +
-    (DEMO ? '<div class="note demo">Demo mode: sample data only, nothing is saved to your sheet. Sign in with usr-manager1 and PIN 1234. Paste your web app URL into WEB_APP_URL to go live.</div>' : '') + '</div>';
+    (DEMO ? '<div class="note demo">Demo mode: sample data only, nothing is saved to your sheet. Sign in with usr-manager1 and any 4 to 8 digit PIN. Paste your web app URL into WEB_APP_URL to go live.</div>' : '') + '</div>';
 }
 
 function headerHtml() {
@@ -747,7 +747,7 @@ function groupCard(L, fin) {
     '<progress max="' + total + '" value="' + fin.length + '" style="width:100%;accent-color:var(--leaf)" aria-label="Workers finished"></progress>' +
     fin.map(w => '<div style="' + line + '"><div class="facts"><b>' + ring('&#10003;') + esc(w.worker) + '</b><span class="tag ' + (w.ver ? 'ok' : 'warn') + '">' + (w.ver ? 'Verified' : 'Awaiting verification') + '</span></div>' +
       '<div class="sub">Completed portion' + (w.end ? ' &middot; ' + esc(fmtTime(w.end)) : '') + (w.min !== '' && w.min != null ? ' &middot; ' + esc(fmtMins(Number(w.min))) : '') + (w.ver && w.by ? ' &middot; verified by ' + esc(w.by) : '') + '</div>' +
-      (w.ver ? '' : '<div class="btns"><button class="btn sm primary" data-go="verifyWork" data-arg="' + esc(w.id) + '">Verify portion</button></div>') + '</div>').join('') +
+      (w.ver ? '' : '<div class="btns"><button class="btn sm primary" data-go="checkPortion" data-arg="' + esc(w.id) + '">Check portion</button></div>') + '</div>').join('') +
     L.map(t => {
       const m = minsNow(t), sw = (D.swaps || []).find(x => x.sid === t.sid) || S.reassignLog.find(x => x.sid === t.sid), from = (sw && sw.from) || t.rf || (S.reassigned[t.sid] || {}).from;
       return '<div style="' + line + '"><div class="facts" data-go="task" data-arg="' + esc(t.sid) + '" style="cursor:pointer"><b>' + ring('&#9675;') + esc(wname(t.w)) + '</b><span class="tag ' + (t.kind === 'paused' ? 'paused' : t.kind === 'active' ? 'active' : 'wait') + '">' + label[t.kind] + '</span></div>' +
@@ -1070,9 +1070,9 @@ async function bulkVerify(mode) {
   if (mode === 'all' && !confirm('Verify all ' + ids.length + ' finished tasks? Your name is recorded on each one.')) return;
   toast('Verifying ' + ids.length + ' task' + (ids.length > 1 ? 's' : '') + '...');
   try {
-    await api('verifyWork', {ids});
+    const j = await api('verifyWork', {ids}) || {}, sk = j.skipped || [];
     ids.forEach(id => S.vsel.delete(id));
-    toast('Verified ' + ids.length + ' task' + (ids.length > 1 ? 's' : ''));
+    toast('Verified ' + (j.verified || 0) + (sk.length ? '. Skipped ' + sk.length + ': ' + sk.map(x => x.reason).join(' ') : ''), sk.length > 0);
     await refresh({sync: true});
   } catch (e) { toast(e.message, true); await refresh({sync: true}); }
 }
@@ -1110,14 +1110,24 @@ const SHEETS = {
         reject: async () => { const reason = need(val('pWhy'), 'Write a reason for rejecting.'); await api('rejectAssignment', {cohort: p.id, reason}); return {toast: 'Rejected the proposal for ' + p.crop}; }
       });
   },
+  checkPortion(id) {
+    // Portion check (phase 3): records that a manager has looked at one worker's finished portion. It does not verify it.
+    const w = verifyData().work.find(x => x.id === id); if (!w) return gone('That work');
+    openSheet('Check portion', kv([['Bed', w.bed], ['Activity', w.act], ['Done by', w.worker], ['Finished', w.end ? fmtStamp(w.end) : ''], ['Time spent', fmtMins(Number(w.min))]]) +
+      '<p class="hint">Checking a portion records that you have looked at the work this worker did. The activity is verified once every worker on it is checked.</p>',
+      cancelBtn + '<button class="btn primary" data-do="ok">Check portion</button>', {
+        ok: async () => { await api('checkPortion', {ids: [w.id]}); return {toast: w.worker + ' on ' + w.bed + ' checked'}; }
+      });
+  },
   verifyWork(id) {
     // Search the same combined list the Verify tab shows: the server's gate steps PLUS other finished tasks nobody has verified yet.
     // (Searching D.pendingWork alone made every non-gate task, such as Substrate Preparation, fail with "no longer open".)
     const w = verifyData().work.find(x => x.id === id); if (!w) return gone('That work');
+    if (w.verifiable === false && w.portionStatus === 'AWAITING_CHECK') return SHEETS.checkPortion(id);
     const phase = w.phase || (D.actByName[w.act] || {}).phase || '';
     const post = /post/i.test(phase), cs = (post || w.extra) ? null : cohortsOn(w.bed).find(c => c.stage === 'PRE_PLANTING' && !c.ver);
     openSheet('Verify completed work', kv([['Bed', w.bed], ['Activity', w.act], ['Done by', w.worker], ['Finished', w.end ? fmtStamp(w.end) : ''], ['Time spent', fmtMins(Number(w.min))], ['Quantity', w.qty]]) +
-      '<p class="hint">' + (tasksOn(w.bed).some(t => t.act === w.act) ? 'Other workers are still on this activity. Verifying this portion does not close their sessions; verify each of them when they finish. ' : '') + (w.extra ? 'This task is not a required gate step. Confirm it was done properly; your sign-off is recorded in the activity log.' : post ? 'Confirm this step was done properly. Verifying turnover later also signs off any step you leave open.' : 'Confirm the work was done properly and the bed is empty, cleared and checked.') + '</p><label for="wvNote">Note (optional)</label><textarea id="wvNote"></textarea>',
+      '<p class="hint">' + (tasksOn(w.bed).some(t => t.act === w.act) ? 'Other workers are still on this activity. A shared activity is verified once every worker has finished and each portion has been checked. ' : '') + (w.extra ? 'This task is not a required gate step. Confirm it was done properly; your sign-off is recorded in the activity log.' : post ? 'Confirm this step was done properly. Verifying turnover later also signs off any step you leave open.' : 'Confirm the work was done properly and the bed is empty, cleared and checked.') + '</p><label for="wvNote">Note (optional)</label><textarea id="wvNote"></textarea>',
       cancelBtn + (cs ? '<button class="btn" data-do="bed">Verify bed ready for ' + esc(cs.crop) + '</button>' : '') + '<button class="btn primary" data-do="ok">Verify work</button>', {
         ok: async () => { await api('verifyWork', {id: w.id, note: val('wvNote')}); return {toast: w.act + ' on ' + w.bed + ' verified'}; },
         bed: async () => ({open: ['verifyBed', cs.id]})
@@ -1432,7 +1442,7 @@ async function mockApi(action, p) {
   if (action === 'users') return {users: [{id: 'usr-manager1', name: 'Chris Kenny', role: 'Manager'}, {id: 'usr-founder1', name: 'Kisanga', role: 'Founder'}]};
   if (action === 'login') {
     const u = {'usr-manager1': ['Chris Kenny', 'Manager'], 'usr-founder1': ['Kisanga', 'Founder']}[String(p.user).toLowerCase()];
-    if (!u || String(p.pin) !== '1234') throw new Error('Wrong PIN, or this user cannot log in');
+    if (!u || !/^\d{4,8}$/.test(String(p.pin))) throw new Error('Wrong PIN, or this user cannot log in');
     return {token: 'demo-token', user: {id: String(p.user).toLowerCase(), name: u[0], role: u[1]}};
   }
   if (!p.token) throw new Error('Session expired');
@@ -1454,6 +1464,7 @@ async function mockApi(action, p) {
       if (c.hs && t < c.hs && !String(p.reason || '').trim()) throw new Error('Not yet at the earliest harvest date (' + c.hs + '). A written reason is required.'); c.status = 'HARVEST_READY'; return {}; }
     case 'completeHarvest': mockCoh(p.cohort).status = 'HARVEST_COMPLETE'; return {};
     case 'terminate': mockCoh(p.cohort).status = 'TERMINATED'; return {};
+    case 'checkPortion': { const l = M.log.find(x => x.id === (p.ids || [])[0]); if (!l) throw new Error('That work was not found'); l.pc = true; return {}; }
     case 'verifyWork': { const l = M.log.find(x => x.id === p.id); if (!l || l.ver) throw new Error('That work is already verified, or was not found'); l.ver = true; return {}; }
     case 'verifyTurnover': M.cohorts = M.cohorts.filter(c => !(c.bed === p.bed && ['HARVEST_COMPLETE', 'TERMINATED'].includes(c.status))); M.done[p.bed] = []; return {};
     case 'verifyBed': M.beds.find(b => b.id === p.bed).ok = true; return {};
