@@ -727,15 +727,16 @@ function taskRow(t) {
     '<div class="act">' + esc(an(t.act)) + '</div><div class="facts"><b>' + esc(who) + '</b><span>' + esc(clock) + '</span></div>' +
     (t.kind === 'paused' ? '<div class="strip pause">Paused: ' + esc(t.pr || 'no reason given') + '</div>' : '') +
     (from ? '<div class="strip swap">Reassigned from ' + esc(wname(from)) + (sw && sw.at ? ', ' + esc(fmtStamp(sw.at)) : '') + (sw && sw.note ? ': ' + esc(sw.note) : '') + '</div>' : '') +
-    '<div class="btns"><button class="btn sm" data-go="reassign" data-arg="' + esc(t.sid) + '">Reassign</button><button class="btn sm primary" data-go="closeTask" data-arg="' + esc(t.sid) + '">Close task</button></div></article>';
+    '<div class="btns"><button class="btn sm" data-go="reassign" data-arg="' + esc(t.sid) + '">Reassign</button><button class="btn sm primary" data-go="closeTask" data-arg="' + esc(t.sid) + '">Close session</button></div></article>';
 }
-/* Workers sharing one activity on one bed show as a single card with progress. Each worker's finished portion is verified on its own
+/* CLOSE LABEL (decided): every board and the manager app say "Close session" for closing one worker's session. Do not use "Close task" or "Close &amp; new" for this action. */
+/* Workers sharing one activity on one bed show as a single card with progress. Each worker's finished portion is checked by the manager; the activity verifies once every portion is checked
    (Verify portion): the other workers keep working and no session is closed. */
 function finishedFor(L, work) {
   const bed = L[0].bed, act = L[0].act;
   const since = Math.min(...L.map(t => new Date(t.date + 'T00:00:00').getTime()).filter(x => !isNaN(x)));
   const inWin = x => !isFinite(since) || !x.end || x.end >= since - 6e4;
-  const pend = (work || verifyData().work).filter(w => w.bed === bed && w.act === act && inWin(w)).map(w => ({id: w.id, worker: w.worker, end: w.end, min: w.min, ver: false, by: ''}));
+  const pend = (work || verifyData().work).filter(w => w.bed === bed && w.act === act && inWin(w)).map(w => ({id: w.id, worker: w.worker, end: w.end, min: w.min, ver: false, by: '', pstat: w.portionStatus || ''}));
   const have = new Set(pend.map(x => x.id));
   const done = S.sync ? S.sync.log.filter(l => l.id && !have.has(l.id) && !l.ovr && l.bed === bed && l.act === act && inWin(l) && logVerified(l))
     .map(l => ({id: l.id, worker: l.worker, end: l.end, min: l.min, ver: true, by: (logVerified(l) || {}).by || ''})) : [];
@@ -743,17 +744,21 @@ function finishedFor(L, work) {
 }
 function groupCard(L, fin) {
   const t0 = L[0], kind = ['paused', 'active', 'wait'].find(k => L.some(t => t.kind === k)), label = {active: 'In progress', paused: 'Paused', wait: 'Not started'};
-  const total = L.length + fin.length, ring = c => '<span aria-hidden="true">' + c + '</span> ', nWait = fin.filter(w => !w.ver).length;
+  const total = L.length + fin.length, ring = c => '<span aria-hidden="true">' + c + '</span> ';
+  const checkedN = fin.filter(w => w.ver || w.pstat === 'CHECKED').length, nWait = fin.filter(w => !w.ver && w.pstat !== 'CHECKED').length, allChecked = total > 0 && checkedN === total;
+  const finTag = w => w.ver ? ['ok', 'Verified'] : w.pstat === 'CHECKED' ? ['ok', 'Completed and checked'] : ['warn', 'Completed, awaiting check'];
+  const liveTag = t => t.kind === 'paused' ? ['paused', 'In progress \u00b7 paused'] : t.kind === 'active' ? ['active', 'In progress'] : ['wait', 'Not started'];
   const co = cohortsOn(t0.bed).find(c => LIVE.includes(c.stage)), line = 'border-top:1px solid var(--line);margin-top:8px;padding-top:8px';
   return '<article class="row ' + (nWait ? 'attn' : kind) + '"><div class="rowtop"><span class="bed">' + esc(t0.bed) + (co ? ' &middot; ' + esc(co.id) + ' &middot; ' + esc(co.crop) : '') + '</span><span class="tag ' + kind + '">' + label[kind] + '</span></div>' +
-    '<div class="act">' + esc(an(t0.act)) + '</div><div class="facts"><b>Worker progress</b><b>' + fin.length + ' / ' + total + '</b></div>' +
-    '<progress max="' + total + '" value="' + fin.length + '" style="width:100%;accent-color:var(--leaf)" aria-label="Workers finished"></progress>' +
-    fin.map(w => '<div style="' + line + '"><div class="facts"><b>' + ring('&#10003;') + esc(w.worker) + '</b><span class="tag ' + (w.ver ? 'ok' : 'warn') + '">' + (w.ver ? 'Verified' : 'Awaiting verification') + '</span></div>' +
+    '<div class="act">' + esc(an(t0.act)) + '</div><div class="facts"><b>Checked</b><b>' + checkedN + ' of ' + total + '</b></div>' +
+    '<progress max="' + total + '" value="' + checkedN + '" style="width:100%;accent-color:var(--leaf)" aria-label="Workers checked"></progress>' +
+    '<div class="sub">' + (allChecked ? 'Every portion is checked. The activity is verified automatically.' : 'Verify unlocks when every worker is done and checked.') + '</div>' +
+    fin.map(w => '<div style="' + line + '"><div class="facts"><b>' + ring('&#10003;') + esc(w.worker) + '</b><span class="tag ' + finTag(w)[0] + '">' + finTag(w)[1] + '</span></div>' +
       '<div class="sub">Completed portion' + (w.end ? ' &middot; ' + esc(fmtTime(w.end)) : '') + (w.min !== '' && w.min != null ? ' &middot; ' + esc(fmtMins(Number(w.min))) : '') + (w.ver && w.by ? ' &middot; verified by ' + esc(w.by) : '') + '</div>' +
-      (w.ver ? '' : '<div class="btns"><button class="btn sm primary" data-go="checkPortion" data-arg="' + esc(w.id) + '">Check portion</button></div>') + '</div>').join('') +
+      ((w.ver || w.pstat === 'CHECKED') ? '' : '<div class="btns"><button class="btn sm primary" data-go="checkPortion" data-arg="' + esc(w.id) + '">Check portion</button></div>') + '</div>').join('') +
     L.map(t => {
       const m = minsNow(t), sw = (D.swaps || []).find(x => x.sid === t.sid) || S.reassignLog.find(x => x.sid === t.sid), from = (sw && sw.from) || t.rf || (S.reassigned[t.sid] || {}).from;
-      return '<div style="' + line + '"><div class="facts" data-go="task" data-arg="' + esc(t.sid) + '" style="cursor:pointer"><b>' + ring('&#9675;') + esc(wname(t.w)) + '</b><span class="tag ' + (t.kind === 'paused' ? 'paused' : t.kind === 'active' ? 'active' : 'wait') + '">' + label[t.kind] + '</span></div>' +
+      return '<div style="' + line + '"><div class="facts" data-go="task" data-arg="' + esc(t.sid) + '" style="cursor:pointer"><b>' + ring('&#9675;') + esc(wname(t.w)) + '</b><span class="tag ' + liveTag(t)[0] + '">' + liveTag(t)[1] + '</span></div>' +
         '<div class="sub">' + esc(t.kind === 'wait' ? 'Assigned ' + fmtDay(t.date) : (m === '' ? 'Started' : 'Started, ' + fmtMins(m) + ' worked')) + '</div>' +
         (t.kind === 'paused' ? '<div class="strip pause">Paused: ' + esc(t.pr || 'no reason given') + '</div>' : '') +
         (from ? '<div class="strip swap">Reassigned from ' + esc(wname(from)) + (sw && sw.note ? ': ' + esc(sw.note) : '') + '</div>' : '') +
@@ -1115,7 +1120,7 @@ const SHEETS = {
       });
   },
   checkPortion(id) {
-    // Portion check (phase 3): records that a manager has looked at one worker's finished portion. It does not verify it.
+    // Portion check (phase 3): records that a manager has looked at one worker's finished portion. Once every portion is checked, the activity is verified automatically.
     const w = verifyData().work.find(x => x.id === id); if (!w) return gone('That work');
     openSheet('Check portion', kv([['Bed', w.bed], ['Activity', w.act], ['Done by', w.worker], ['Finished', w.end ? fmtStamp(w.end) : ''], ['Time spent', fmtMins(Number(w.min))]]) +
       '<p class="hint">Checking a portion records that you have looked at the work this worker did. The activity is verified once every worker on it is checked.</p>',
@@ -1260,7 +1265,7 @@ const SHEETS = {
     const t = D.tasks.find(x => x.sid === sid); if (!t) return gone('That task');
     const m = minsNow(t);
     openSheet(t.bed, kv([['Activity', t.act], ['Worker', wname(t.w)], ['Status', {active: 'Working', paused: 'Paused', wait: 'Not started'}[t.kind]], m !== '' ? ['Time worked', fmtMins(m)] : null, t.pr ? ['Paused for', t.pr] : null, ['Assigned', fmtDay(t.date)], ['Session', t.sid]]),
-      '<button class="btn" data-do="re">Reassign</button><button class="btn" data-do="next">Assign another task here</button><button class="btn primary" data-do="close">Close task</button>', {
+      '<button class="btn" data-do="re">Reassign</button><button class="btn" data-do="next">Assign another task here</button><button class="btn primary" data-do="close">Close session</button>', {
         re: async () => ({open: ['reassign', sid]}), next: async () => ({open: ['dispatch', t.bed + '::']}), close: async () => ({open: ['closeTask', sid]})
       });
   },
@@ -1275,9 +1280,9 @@ const SHEETS = {
   closeTask(sid) {
     const t = D.tasks.find(x => x.sid === sid); if (!t) return gone('That task');
     const a = D.actByName[t.act], needQty = a && a.cnt;
-    openSheet('Close task', kv([['Bed', t.bed], ['Activity', t.act], ['Worker', wname(t.w)]]) + (needQty ? '<label for="cQty">Quantity done (' + esc(a.unit || 'count') + ')</label><input id="cQty" type="number" inputmode="decimal" min="0" step="any">' : '') +
+    openSheet('Close session', kv([['Bed', t.bed], ['Activity', t.act], ['Worker', wname(t.w)]]) + (needQty ? '<label for="cQty">Quantity done (' + esc(a.unit || 'count') + ')</label><input id="cQty" type="number" inputmode="decimal" min="0" step="any">' : '') +
       '<label for="cNote">Note, optional</label><textarea id="cNote"></textarea><label class="tick"><input type="checkbox" id="cNext">Assign the next task on this bed after closing</label>',
-      cancelBtn + '<button class="btn primary" data-do="ok">Close task</button>', {
+      cancelBtn + '<button class="btn primary" data-do="ok">Close session</button>', {
         ok: async () => { const qty = needQty ? need(val('cQty'), 'Enter the quantity for this activity.') : ''; await api('closeTask', {sid, quantity: qty, note: val('cNote')});
           return {toast: t.act + ' closed on ' + t.bed, open: $('#cNext').checked ? ['dispatch', t.bed + '::'] : null}; }
       });
