@@ -331,7 +331,7 @@ function normLoad(r) {
 function normSync(r) {
   return {
     log: (g(r, 'log') || []).map(l => ({bed: g(l, 'bedId', 'bed', 'Bed_ID') || '', act: g(l, 'act', 'Activity_Name') || '', worker: g(l, 'worker', 'Worker_ID') || '', end: g(l, 'end', 'End_Time') || null,
-      min: g(l, 'min', 'Elapsed_Minutes'), qty: g(l, 'qty', 'Quantity') || '', flag: !!g(l, 'flag'), rf: g(l, 'rf', 'reassignedFrom', 'Reassigned_From') || '', id: String(g(l, 'id') || ''), ver: !!g(l, 'ver'), verBy: g(l, 'verBy') || '', ovr: !!g(l, 'ovr')})),
+      min: g(l, 'min', 'Elapsed_Minutes'), qty: g(l, 'qty', 'Quantity') || '', flag: !!g(l, 'flag'), rf: g(l, 'rf', 'reassignedFrom', 'Reassigned_From') || '', id: String(g(l, 'id') || ''), ver: !!g(l, 'ver'), pc: !!g(l, 'pcBy', 'pc'), verBy: g(l, 'verBy') || '', ovr: !!g(l, 'ovr')})),
     scouts: (g(r, 'scouts') || []).map(s => ({id: String(g(s, 'id', 'Finding_ID')), workerId: g(s, 'workerId', 'Worker_ID') || '', bed: g(s, 'bedId', 'bed', 'Bed_ID') || '',
       domains: Array.isArray(g(s, 'domains', 'Domains')) ? g(s, 'domains', 'Domains') : String(g(s, 'domains', 'Domains') || '').split(';').filter(Boolean),
       sev: Number(g(s, 'sev', 'Severity')) || 1, note: g(s, 'note', 'Notes') || '', at: g(s, 'at', 'Logged_At') || null}))
@@ -819,7 +819,7 @@ function verifyData() {
   // Finished by workers, not yet verified: the gate steps the server lists, plus any other finished task nobody has verified yet (last 7 days).
   const gateIds = new Set(D.pendingWork.map(w => w.id));
   const extra = S.sync ? S.sync.log.filter(l => l.id && l.end && l.worker && Date.now() - Number(l.end) < 7 * 864e5 && !gateIds.has(l.id) && !logVerified(l))
-    .map(l => ({phase: '', id: l.id, bed: l.bed, act: l.act, worker: l.worker, end: l.end, min: l.min, qty: l.qty, cohort: '', extra: true})) : [];
+    .map(l => ({phase: '', id: l.id, bed: l.bed, act: l.act, worker: l.worker, end: l.end, min: l.min, qty: l.qty, cohort: '', extra: true, portionStatus: l.pc ? 'CHECKED' : 'AWAITING_CHECK'})) : [];
   const work = D.pendingWork.concat(extra).sort((x, y) => (y.end || 0) - (x.end || 0));
   const recent = S.sync ? S.sync.log.filter(l => l.end && Date.now() - Number(l.end) < 48 * 36e5).sort((a, b) => (b.end || 0) - (a.end || 0)) : [];
   return {work, plant, maturity, harvest, release, releaseReady, readyBeds, recent};
@@ -827,6 +827,36 @@ function verifyData() {
 function verifyCount() {
   const v = verifyData();
   return v.plant.length + v.maturity.length + v.harvest.length + v.releaseReady.length + v.work.length;
+}
+/* Shared work: several workers' portions of one activity on one bed (or a portion the server will not verify on its own yet). */
+const shareKey = w => w.bed + '|' + w.act;
+function sharedKeys(work) {
+  const by = {};
+  work.forEach(w => { const g = by[shareKey(w)] || (by[shareKey(w)] = {who: new Set(), held: false}); g.who.add(w.worker); if (w.verifiable === false) g.held = true; });
+  return new Set(Object.keys(by).filter(k => by[k].who.size > 1 || by[k].held));
+}
+/* Only these can be ticked or bulk verified; shared work is checked portion by portion. */
+function soloWork() { const all = verifyData().work, sh = sharedKeys(all); return vfilter(all).filter(w => !sh.has(shareKey(w))); }
+function sharedCard(rows) {
+  const w0 = rows[0], people = {};
+  rows.forEach(w => (people[w.worker] = people[w.worker] || []).push(w));
+  const open = tasksOn(w0.bed).filter(t => t.act === w0.act).map(t => wname(t.w)).filter(n => !people[n]);
+  const names = Object.keys(people), total = names.length + open.length;
+  const isOk = n => people[n].every(w => w.portionStatus === 'CHECKED');
+  const todo = names.filter(n => !isOk(n) && !people[n].some(w => w.portionStatus === 'OPEN'));
+  const mins = rows.reduce((t, w) => t + (Number(w.min) || 0), 0), bud = Number(w0.budget) || 0;
+  const line = n => {
+    const L = people[n], last = L[0], m = L.reduce((t, w) => t + (Number(w.min) || 0), 0), qty = L.map(w => w.qty).filter(Boolean).join(', ');
+    return '<div style="border-top:1px solid #d3ddd5;padding-top:8px;margin-top:8px"><div class="vcw-meta"><b>' + esc(n) + '</b>' + (last.end ? ' &middot; ' + esc(fmtStamp(last.end)) : '') + ' &middot; ' + esc(fmtMins(m)) + (qty ? ' &middot; ' + esc(qty) : '') + '</div>' +
+      (isOk(n) ? '<span class="tag ok">Checked</span>' : todo.includes(n) ? '<button class="vcw-btn" type="button" data-go="checkPortion" data-arg="' + esc(last.id) + '">Check ' + esc(n) + '\u2019s portion</button>' : '<span class="tag warn">Still working</span>') + '</div>';
+  };
+  return '<article class="vcw-card" style="cursor:default"><div class="vcw-main"><div class="vcw-title">' + esc(an(w0.act)) + '</div><div class="vcw-bed">Bed ' + esc(w0.bed) + '</div>' +
+    '<span class="vcw-pill">Shared work: ' + names.filter(isOk).length + ' of ' + total + ' portions checked</span>' +
+    '<div class="vcw-meta">Total time ' + esc(fmtMins(mins)) + (bud ? ' vs budget ' + esc(fmtMins(bud)) : '') + '</div>' + names.map(line).join('') +
+    open.map(n => '<div class="vcw-meta" style="margin-top:8px"><b>' + esc(n) + '</b> &middot; not finished yet</div>').join('') +
+    (todo.length > 1 ? '<button class="vcw-btn vcw-go" type="button" style="margin-top:10px" data-go="checkShared" data-arg="' + esc(todo.map(n => people[n][0].id).join(',')) + '">Check all ' + todo.length + ' finished portions</button>' : '') +
+    (!todo.length && !open.length && names.every(isOk) ? '<button class="vcw-btn vcw-go" type="button" data-go="verifyWork" data-arg="' + esc(w0.id) + '">Verify activity</button>' : '') +
+    '</div></article>';
 }
 function vfilter(list) {
   const f = S.vf || {}, from = f.from ? Date.parse(f.from + 'T00:00:00') : 0, to = f.to ? Date.parse(f.to + 'T23:59:59') : Infinity;
@@ -841,18 +871,20 @@ function viewVerify() {
       '<div class="act">Verify the bed is ready for ' + esc(c.crop) + '</div><div class="sub">' + (needs.length ? ok + ' of ' + needs.length + ' required prep steps done. ' : '') + 'Planting planned ' + esc(fmtDay(c.dob)) + '. Planting is blocked until you verify.</div></div>' + ICON.chev + '</div></article>';
   }).join('');
   const vw = vfilter(v.work);
-  const selN = vw.filter(w => S.vsel.has(w.id)).length;
+  const shared = sharedKeys(v.work), solo = vw.filter(w => !shared.has(shareKey(w)));
+  const selN = solo.filter(w => S.vsel.has(w.id)).length;
   const hm = m => { m = Math.round(m || 0); return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0'); };
   const bays = [...new Set(v.work.map(w => String(w.bed).split('-').slice(0, 2).join('-')))].sort();
-  const bulkBar = vw.length ? '<div class="vcw-bulk"><button class="vcw-btn" type="button" data-vall>' + (selN === vw.length ? 'Clear selection' : 'Select all') + '</button>' +
+  const bulkBar = solo.length ? '<div class="vcw-bulk"><button class="vcw-btn" type="button" data-vall>' + (selN === solo.length ? 'Clear selection' : 'Select all') + '</button>' +
     '<span class="vcw-sel">' + selN + ' selected</span><button class="vcw-btn vcw-go" type="button" data-vapply' + (selN ? '' : ' disabled') + '>Verify selected (' + selN + ')</button>' +
-    '<button class="vcw-btn" type="button" data-vapplyall>Verify all (' + vw.length + ')</button></div>' : '';
+    '<button class="vcw-btn" type="button" data-vapplyall>Verify all (' + solo.length + ')</button></div>' : '';
   const filters = '<div class="vcw-filters"><label>Block<select id="vf-block"><option value="">All blocks</option>' +
     bays.map(b => '<option value="' + esc(b) + '"' + (S.vf.block === b ? ' selected' : '') + '>' + esc(b) + '</option>').join('') + '</select></label>' +
     '<label>Activity from<input type="date" id="vf-from" value="' + esc(S.vf.from) + '"></label>' +
     '<label>Activity to<input type="date" id="vf-to" value="' + esc(S.vf.to) + '"></label>' +
     '<button class="vcw-any" type="button" data-vfany>Any date</button></div>';
-  const workRows = vw.map(w => {
+  const sharedRows = [...new Set(vw.map(shareKey).filter(k => shared.has(k)))].map(k => sharedCard(v.work.filter(w => shareKey(w) === k))).join('');
+  const workRows = solo.map(w => {
     const open = cohortsOn(w.bed).some(c => c.stage === 'PRE_PLANTING' && !c.ver);
     const bay = 'Bay ' + (String(w.bed).split('-')[1] || '');
     const desc = w.extra ? 'Check this task was done properly.' : /post/i.test(w.phase) ? 'Check this clean-up step was done properly before releasing the bed.' : 'Check the bed is empty, cleared and checked.' + (open ? ' A crop is waiting to be planted here.' : '');
@@ -866,7 +898,7 @@ function viewVerify() {
       '<div class="vcw-box"><b>' + esc(w.bed) + '</b><small>' + esc(bay) + '</small></div></article>';
   }).join('');
   const workBlock = '<div class="vcw-head"><span>Activities to verify</span><span class="vcw-count">' + vw.length + '</span></div>' + filters + bulkBar +
-    (vw.length ? '<div class="vcw-list">' + workRows + '</div>' : '<div class="empty">' + (v.work.length ? 'No finished work matches these filters.' : 'No finished work is waiting for your verification.') + '</div>');
+    (vw.length ? '<div class="vcw-list">' + sharedRows + workRows + '</div>' : '<div class="empty">' + (v.work.length ? 'No finished work matches these filters.' : 'No finished work is waiting for your verification.') + '</div>');
   const STEP_TAG = {VERIFIED: ['ok', 'Verified'], DONE: ['warn', 'Done, awaiting verification'], IN_PROGRESS: ['info', 'In progress'], ASSIGNED: ['info', 'Assigned'], OPEN: ['warn', 'Not done']}, NOT_DONE = ['warn', 'Not done'];
   const releaseRows = v.release.map(bed => {
     const cs = cohortsOn(bed).filter(c => c.stage === 'HARVEST_COMPLETE' || c.stage === 'TERMINATED');
@@ -1074,7 +1106,7 @@ function openSheet(title, body, foot, handlers, onMount) {
 }
 function closeSheet() { const el = $('#sheet'); el.hidden = true; el.innerHTML = ''; S.sheet = null; document.body.classList.remove('lock'); }
 async function bulkVerify(mode) {
-  const work = vfilter(verifyData().work), ids = mode === 'all' ? work.map(w => w.id) : work.map(w => w.id).filter(id => S.vsel.has(id));
+  const work = soloWork(), ids = mode === 'all' ? work.map(w => w.id) : work.map(w => w.id).filter(id => S.vsel.has(id));
   if (!ids.length) { toast('Select the work to verify first', true); return; }
   if (mode === 'all' && !confirm('Verify all ' + ids.length + ' finished tasks? Your name is recorded on each one.')) return;
   toast('Verifying ' + ids.length + ' task' + (ids.length > 1 ? 's' : '') + '...');
@@ -1126,6 +1158,14 @@ const SHEETS = {
       '<p class="hint">Checking a portion records that you have looked at the work this worker did. The activity is verified once every worker on it is checked.</p>',
       cancelBtn + '<button class="btn primary" data-do="ok">Check portion</button>', {
         ok: async () => { await api('checkPortion', {ids: [w.id]}); return {toast: w.worker + ' on ' + w.bed + ' checked'}; }
+      });
+  },
+  checkShared(arg) {
+    const ids = arg.split(','), L = verifyData().work.filter(w => ids.includes(w.id)); if (!L.length) return gone('That work');
+    openSheet('Check ' + L.length + ' portions', kv([['Bed', L[0].bed], ['Activity', L[0].act], ['Done by', L.map(w => w.worker).join(', ')]]) +
+      '<p class="hint">This records that you have looked at each worker\u2019s work. The activity is verified once every worker on it is checked.</p>',
+      cancelBtn + '<button class="btn primary" data-do="ok">Check ' + L.length + ' portions</button>', {
+        ok: async () => { await api('checkPortion', {ids}); return {toast: L.length + ' portions on ' + L[0].bed + ' checked'}; }
       });
   },
   verifyWork(id) {
@@ -1361,7 +1401,7 @@ document.addEventListener('click', e => {
   if (t.closest('summary')) return;
   const tt = t.closest('[data-tt]'); if (tt) { S.todayTab = tt.dataset.tt; render(); window.scrollTo(0, 0); return; }
   const vsel = t.closest('[data-vsel]'); if (vsel) { const k = vsel.dataset.vsel; if (S.vsel.has(k)) S.vsel.delete(k); else S.vsel.add(k); render(); return; }
-  const vall = t.closest('[data-vall]'); if (vall) { const ids = vfilter(verifyData().work).map(w => w.id); S.vsel = S.vsel.size === ids.length ? new Set() : new Set(ids); render(); return; }
+  const vall = t.closest('[data-vall]'); if (vall) { const ids = soloWork().map(w => w.id); S.vsel = S.vsel.size === ids.length ? new Set() : new Set(ids); render(); return; }
   const vap = t.closest('[data-vapply],[data-vapplyall]'); if (vap) { bulkVerify(vap.hasAttribute('data-vapplyall') ? 'all' : 'selected'); return; }
   const goEl = t.closest('[data-go]'); if (goEl) { go(goEl.dataset.go, goEl.dataset.arg); return; }
   const tab = t.closest('[data-tab]'); if (tab) { S.tab = tab.dataset.tab; if (tab.dataset.logview) S.logView = tab.dataset.logview; render(); window.scrollTo(0, 0); if (needSync() && Date.now() - S.syncAt > 20000) refresh({sync: true}); if (S.tab === 'today' || S.tab === 'board') loadWater(); return; }
@@ -1473,7 +1513,7 @@ async function mockApi(action, p) {
       if (c.hs && t < c.hs && !String(p.reason || '').trim()) throw new Error('Not yet at the earliest harvest date (' + c.hs + '). A written reason is required.'); c.status = 'HARVEST_READY'; return {}; }
     case 'completeHarvest': mockCoh(p.cohort).status = 'HARVEST_COMPLETE'; return {};
     case 'terminate': mockCoh(p.cohort).status = 'TERMINATED'; return {};
-    case 'checkPortion': { const l = M.log.find(x => x.id === (p.ids || [])[0]); if (!l) throw new Error('That work was not found'); l.pc = true; return {}; }
+    case 'checkPortion': { const L = M.log.filter(x => (p.ids || []).includes(x.id)); if (!L.length) throw new Error('That work was not found'); L.forEach(l => { l.pc = true; }); return {}; }
     case 'verifyWork': { const l = M.log.find(x => x.id === p.id); if (!l || l.ver) throw new Error('That work is already verified, or was not found'); l.ver = true; return {}; }
     case 'verifyTurnover': M.cohorts = M.cohorts.filter(c => !(c.bed === p.bed && ['HARVEST_COMPLETE', 'TERMINATED'].includes(c.status))); M.done[p.bed] = []; return {};
     case 'verifyBed': M.beds.find(b => b.id === p.bed).ok = true; return {};
