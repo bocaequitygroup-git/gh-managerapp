@@ -236,7 +236,7 @@ const DEMO = !/^https:\/\/script\.google\.com\/macros\//.test(WEB_APP_URL);   //
 const S = {
   token: null, user: null, tab: 'today', loadedAt: 0, syncAt: 0, sync: null, netErr: '', online: navigator.onLine,
   boardFilter: 'all', lookup: '', scoutBed: '', scoutDomain: '', scoutSev: 0, logWorker: '', logBed: '', logView: 'done',
-  showAllRoutine: false, showAllGrowing: false, reassigned: {}, reassignLog: [], sheet: null, refreshing: false, again: false,
+  showAllRoutine: false, showAllMust: false, showAllGrowing: false, reassigned: {}, reassignLog: [], sheet: null, refreshing: false, again: false,
   users: [], loginErr: '', vsel: new Set(), vf: {block: '', from: '', to: ''}, water: {data: null, gh4: null, at: 0, err: '', busy: false}
 };
 let D = emptyData();
@@ -474,7 +474,10 @@ window.addEventListener('offline', () => { S.online = false; render(); });
 function buildQueue() {
   const t = today(), out = [];
   const add = (pri, go, arg, bed, title, detail, sort) => out.push({pri, go, arg, bed: bed || '', title, detail, sort: sort || '9999'});
-  D.proposals.forEach(p => add('must', 'proposal', p.id, p.rec, 'Approve a bed for ' + p.crop, 'Planned ' + fmtDay(p.date) + (p.rec ? ', suggested ' + p.rec : ''), p.date));
+  D.proposals.forEach(p => {
+    const due = p.date && dayDiff(p.date, t) <= 0, soon = p.date && dayDiff(p.date, t) <= 7;   // a far-future proposal shouldn't crowd out what's actually due
+    add(due || soon ? 'must' : 'routine', 'proposal', p.id, p.rec, 'Approve a bed for ' + p.crop, (due ? 'Planting was due ' : 'Planned ') + fmtDay(p.date) + (p.rec ? ', suggested ' + p.rec : ''), p.date);
+  });
   D.cohorts.forEach(c => {
     if (c.stage === 'PRE_PLANTING') {
       const due = c.dob && dayDiff(c.dob, t) <= 0, soon = c.dob && dayDiff(c.dob, t) <= 3;
@@ -789,9 +792,10 @@ function viewToday() {
   const seg = [['sessions', 'Sessions', D.tasks.length], ['todo', 'To do', must.length], ['attention', 'Attention', attn.length], ['routine', 'Routine', rout.length]]
     .map(([k, l, n]) => '<button class="chip' + (tab === k ? ' on' : '') + '" type="button" data-tt="' + k + '" aria-pressed="' + (tab === k) + '">' + l + ' ' + n + '</button>').join('');
   const shown = S.showAllRoutine ? rout : rout.slice(0, 8);
+  const shownMust = S.showAllMust ? must : must.slice(0, 20);
   let body;
   if (tab === 'sessions') body = viewBoard();
-  else if (tab === 'todo') body = section('Must do', must.length, must.map(queueRow).join(''), 'Nothing urgent. Check Attention next.');
+  else if (tab === 'todo') body = section('Must do', must.length, shownMust.map(queueRow).join('') + (must.length > 20 ? '<button class="btn" data-toggle="must" style="width:100%">' + (S.showAllMust ? 'Show fewer' : 'Show all ' + must.length) + '</button>' : ''), 'Nothing urgent. Check Attention next.');
   else if (tab === 'attention') body = section('Attention', attn.length, attn.map(queueRow).join(''), 'Nothing needs attention.');
   else body = section('Routine', rout.length, shown.map(queueRow).join('') + (rout.length > 8 ? '<button class="btn" data-toggle="routine" style="width:100%">' + (S.showAllRoutine ? 'Show fewer' : 'Show all ' + rout.length) + '</button>' : ''), 'No routine items.');
   return opsHtml() + '<div class="chips tt" role="group" aria-label="Today sections">' + seg + '</div>' + body;
@@ -1360,7 +1364,7 @@ document.addEventListener('click', e => {
   const sd = t.closest('[data-scoutdom]'); if (sd) { S.scoutDomain = sd.dataset.scoutdom; render(); return; }
   const ss = t.closest('[data-scoutsev]'); if (ss) { S.scoutSev = Number(ss.dataset.scoutsev); render(); return; }
   const lv = t.closest('[data-logview]'); if (lv) { S.logView = lv.dataset.logview; render(); return; }
-  const tg = t.closest('[data-toggle]'); if (tg) { if (tg.dataset.toggle === 'routine') S.showAllRoutine = !S.showAllRoutine; else S.showAllGrowing = !S.showAllGrowing; render(); return; }
+  const tg = t.closest('[data-toggle]'); if (tg) { if (tg.dataset.toggle === 'routine') S.showAllRoutine = !S.showAllRoutine; else if (tg.dataset.toggle === 'must') S.showAllMust = !S.showAllMust; else S.showAllGrowing = !S.showAllGrowing; render(); return; }
   const act = t.closest('[data-act]');
   if (act) { const a = act.dataset.act; if (a === 'refresh') refresh({sync: true}); else if (a === 'logout') logout(); else if (a === 'scan') startScan(); else if (a === 'water') openWaterSheet(); else if (a === 'wsumretry') loadWater(true); }
 });
