@@ -321,7 +321,7 @@ function normLoad(r) {
   d.gates = g(r, 'gates') || [];
   d.history = g(r, 'history') || [];
   d.activities = (g(r, 'activities') || []).map(a => ({id: g(a, 'id', 'Activity_ID'), name: g(a, 'name', 'Activity_Name'), group: g(a, 'group', 'Activity_Group') || 'Other', phase: g(a, 'phase', 'Activity_Phase') || '',
-    pre: String(g(a, 'pre', 'Prerequisite_Activity_ID') || ''), req: yes(g(a, 'req', 'Required_For_Availability')), cnt: yes(g(a, 'cnt', 'Requires_Count')), unit: g(a, 'unit', 'Default_Unit') || ''}));
+    pre: String(g(a, 'pre', 'Prerequisite_Activity_ID') || ''), req: yes(g(a, 'req', 'Required_For_Availability')), cnt: yes(g(a, 'cnt', 'Requires_Count')), unit: g(a, 'unit', 'Default_Unit') || '', desc: String(g(a, 'desc', 'Description') || '').trim()}));
   d.beds.forEach(b => { d.bedMap[b.id] = b; });
   d.activities.forEach(a => { d.actByName[a.name] = a; });
   d.cohorts.forEach(c => { (d.cohortsByBed[c.bed] = d.cohortsByBed[c.bed] || []).push(c); });
@@ -384,11 +384,18 @@ function turnoverNeeds(bed) {
 }
 // Every required step a bed must clear, as a flat checklist (any order): the server's gate steps, minus the plant material step that does not fit the crop.
 // status: OPEN, ASSIGNED, IN_PROGRESS, DONE (waiting for verification) or VERIFIED. gate is always true: only required steps are listed.
+function stepWho(bed, act, extra) {
+  const log = S.sync ? S.sync.log : [];
+  const ids = [].concat(extra || [], log.filter(l => l.bed === bed && l.act === act).map(l => l.worker), (D.tasks || []).filter(t => t.bed === bed && t.act === act).map(t => t.w)).filter(Boolean).map(String);
+  return [...new Set(ids)];
+}
+function stepMeta(x) { const a = D.actByName[x.label]; return (a && a.desc ? '<div class="sub" style="margin-top:2px">' + esc(a.desc) + '</div>' : '') + '<div class="sub" style="margin-top:2px">' + stepWhoLine(x.who || []) + '</div>'; }
+function stepWhoLine(ids) { return ids.length ? 'Worker: <b>' + ids.map(id => esc(wname(id))).join(', ') + '</b>' : 'No worker assigned yet'; }
 function turnoverSteps(bed) {
   const gate = (D.gates || []).find(x => x.bed === bed && (x.kind === 'turnover' || !x.cohort));
   const log = S.sync ? S.sync.log : [], c = gateCohort(bed);
-  const base = gate ? gate.steps.map(s => ({label: s.act, status: String(s.status || 'OPEN').toUpperCase(), gate: true}))
-    : turnoverNeeds(bed).map(n => ({label: n.label, status: !n.ok ? 'OPEN' : (log.some(l => l.bed === bed && l.act === n.act && l.ver) ? 'VERIFIED' : 'DONE'), gate: true}));
+  const base = gate ? gate.steps.map(s => ({label: s.act, status: String(s.status || 'OPEN').toUpperCase(), gate: true, who: stepWho(bed, s.act, (s.portions || []).map(p => p.worker).concat(s.worker ? [s.worker] : []))}))
+    : turnoverNeeds(bed).map(n => ({label: n.label, status: !n.ok ? 'OPEN' : (log.some(l => l.bed === bed && l.act === n.act && l.ver) ? 'VERIFIED' : 'DONE'), gate: true, who: stepWho(bed, n.act, [])}));
   const main = base.filter(st => !pmSkip(D.actByName[st.label], c)).map(st => Object.assign(st, {wait: null}));
   const have = new Set(base.map(x => x.label)), done = D.done[bed] || [], bay = String(((D.bedMap[bed] || {}).bay || bed)).replace(/\D/g, '').slice(0, 1);
   const turn = cohortsOn(bed).some(x => x.stage === 'HARVEST_COMPLETE' || x.stage === 'TERMINATED') || (gate && gate.kind === 'turnover'), hist = (D.history || []).some(h => h.bed === bed);
@@ -396,7 +403,7 @@ function turnoverSteps(bed) {
     const m = String(a.name).match(/\(Bays? ([\d &]+)\)/); if (m && bay && !m[1].split(/\D+/).includes(bay)) return;
     const prep = /pre-?planting/i.test(a.phase), skip = pmSkip(a, c);
     const ok = done.includes(a.name), vf = ok && log.some(l => l.bed === bed && l.act === a.name && l.ver);
-    main.push({label: a.name, status: ok ? (vf ? 'VERIFIED' : 'DONE') : 'INFO', gate: false, wait: null,
+    main.push({label: a.name, status: ok ? (vf ? 'VERIFIED' : 'DONE') : 'INFO', gate: false, wait: null, who: stepWho(bed, a.name, []),
       note: skip ? (c ? (a.group === PMT ? 'transplant crops only' : 'direct-seeded crops only') : 'applies once a crop is assigned') : (turn && prep) ? 'starts after turnover' : (!turn && !prep) ? (hist ? 'cleared at turnover' : 'no previous harvest') : 'optional'});
   });
   const idOf = x => (D.actByName[x.label] || {}).id || '';
@@ -889,7 +896,7 @@ function viewVerify() {
   const workRows = solo.map(w => {
     const open = cohortsOn(w.bed).some(c => c.stage === 'PRE_PLANTING' && !c.ver);
     const bay = 'Bay ' + (String(w.bed).split('-')[1] || '');
-    const desc = w.extra ? 'Check this task was done properly.' : /post/i.test(w.phase) ? 'Check this clean-up step was done properly before releasing the bed.' : 'Check the bed is empty, cleared and checked.' + (open ? ' A crop is waiting to be planted here.' : '');
+    const ad = D.actByName[w.act] && D.actByName[w.act].desc; const desc = ad || (w.extra ? 'Check this task was done properly.' : /post/i.test(w.phase) ? 'Check this clean-up step was done properly before releasing the bed.' : 'Check the bed is empty, cleared and checked.' + (open ? ' A crop is waiting to be planted here.' : ''));
     const by = 'Completed by <b>' + esc(w.worker) + '</b>' + (w.end ? ' &middot; ' + esc(fmtStamp(w.end)) : '') + (w.qty ? ' &middot; ' + esc(w.qty) : '');
     const bud = (w.budget !== '' && w.budget != null) ? Number(w.budget) : null, mins = (w.min !== '' && w.min != null) ? Number(w.min) : null;
     const time = mins == null ? '<span class="vcw-nob">Time taken: not recorded</span>' :
@@ -906,11 +913,11 @@ function viewVerify() {
     const cs = cohortsOn(bed).filter(c => c.stage === 'HARVEST_COMPLETE' || c.stage === 'TERMINATED');
     const steps = turnoverSteps(bed), req = steps.filter(x => x.gate), vok = req.filter(x => x.status === 'VERIFIED').length, ready = vok === req.length;
     let lastSec = 0;
-    const stepRowsAll = steps.map(x => { const a = D.actByName[x.label], sc = secOf(a), head = sc !== lastSec ? '<div class="sub" style="margin-top:8px"><b>' + esc(SEC[sc]) + '</b></div>' : ''; lastSec = sc; const info = x.status === 'INFO', t = info ? ['', x.note] : (STEP_TAG[x.status] || NOT_DONE); return head + '<div class="rowtop" style="margin-top:6px' + (info ? ';opacity:.6' : '') + '"><span class="sub">' + esc(an(x.label)) + (a && PM_ASK[a.group] ? ' - ' + esc(PM_ASK[a.group]) : '') + '</span><span class="tag ' + t[0] + '"' + (info ? ' style="font-weight:400;font-size:12px"' : '') + '>' + esc(t[1]) + '</span></div>'; }).join('');
+    const stepRowsAll = steps.map(x => { const a = D.actByName[x.label], sc = secOf(a), head = sc !== lastSec ? '<div class="sub" style="margin-top:8px"><b>' + esc(SEC[sc]) + '</b></div>' : ''; lastSec = sc; const info = x.status === 'INFO', t = info ? ['', x.note] : (STEP_TAG[x.status] || NOT_DONE); return head + '<div class="rowtop" style="margin-top:6px' + (info ? ';opacity:.6' : '') + '"><span class="sub">' + esc(an(x.label)) + (a && PM_ASK[a.group] ? ' - ' + esc(PM_ASK[a.group]) : '') + '</span><span class="tag ' + t[0] + '"' + (info ? ' style="font-weight:400;font-size:12px"' : '') + '>' + esc(t[1]) + '</span></div>' + (info ? '' : stepMeta(x)); }).join('');
     const stepRows = (() => { const open = [], vdone = []; let lastSec2 = 0;
       steps.forEach(x => { const a = D.actByName[x.label], info = x.status === 'INFO'; if (info) return; const t = STEP_TAG[x.status] || NOT_DONE;
         const row = '<div class="rowtop" style="margin-top:6px"><span class="sub">' + esc(an(x.label)) + (a && PM_ASK[a.group] ? ' - ' + esc(PM_ASK[a.group]) : '') + '</span><span class="tag ' + t[0] + '">' + esc(t[1]) + '</span></div>';
-        (x.status === 'VERIFIED' ? vdone : open).push(row); });
+        (x.status === 'VERIFIED' ? vdone : open).push(row + stepMeta(x)); });
       return (open.length ? '<div class="sub" style="margin-top:8px"><b>Still to do (' + open.length + ')</b></div>' + open.join('') : '') + (vdone.length ? '<details style="margin-top:8px"><summary class="sub" style="cursor:pointer"><b>' + vdone.length + ' verified step' + (vdone.length > 1 ? 's' : '') + '</b></summary>' + vdone.join('') + '</details>' : ''); })();
     return '<article class="row ' + (ready ? 'active' : 'attn') + '" data-go="' + (cs.length ? 'turnover' : 'bed') + '" data-arg="' + esc(bed) + '"><div class="qrow"><div class="grow"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span class="tag ' + (ready ? 'ok' : 'warn') + '">' + (ready ? (cs.length ? 'Ready to release' : 'Bed ready') : vok + ' of ' + req.length + ' required verified') + '</span></div>' +
       '<div class="act">' + (cs.length ? 'Verify turnover for ' + esc(cs.map(c => c.crop).join(', ')) : 'Required steps before the next planting') + '</div>' + stepRows +
@@ -919,7 +926,7 @@ function viewVerify() {
   const readyRows = v.readyBeds.map(bed => {
     const steps = gateSteps(bed), nv = steps.filter(x => x.status === 'VERIFIED').length;
     return '<details class="row active"><summary style="cursor:pointer;list-style:none"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span><span class="tag ok">Ready for planting</span> <span class="tag ok">' + nv + ' of ' + steps.length + ' verified</span></span></div></summary>' +
-      steps.map(x => '<div class="rowtop" style="margin-top:6px"><span class="sub">' + esc(an(x.label)) + '</span><span class="tag ok">Verified</span></div>').join('') +
+      steps.map(x => '<div class="rowtop" style="margin-top:6px"><span class="sub">' + esc(an(x.label)) + '</span><span class="tag ok">Verified</span></div>' + stepMeta(x)).join('') +
       '<div class="rowtop" style="margin-top:8px"><span></span><span class="tag" data-go="bed" data-arg="' + esc(bed) + '" style="cursor:pointer">Open bed &rsaquo;</span></div></details>';
   }).join('');
   const pend = {}; v.work.forEach(w => { pend[w.bed + '|' + w.act + '|' + w.end] = w.id; });
