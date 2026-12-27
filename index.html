@@ -319,6 +319,8 @@ function normLoad(r) {
   d.pendingWork = (g(r, 'pendingWork') || []).map(w => ({phase: g(w, 'phase') || '', id: String(g(w, 'id')), bed: String(g(w, 'bed') || ''), act: g(w, 'act') || '', worker: g(w, 'worker') || '', end: g(w, 'end') || null, min: g(w, 'min'), qty: g(w, 'qty') || '', cohort: g(w, 'cohort') || '', budget: g(w, 'budget'), verifiable: g(w, 'verifiable') !== false, portionStatus: g(w, 'portionStatus') || ''}));
   d.done = g(r, 'done') || {};
   d.gates = g(r, 'gates') || [];
+  d.stepWork = g(r, 'stepWork') || null;
+  d.budgets = g(r, 'budgets') || {};
   d.history = g(r, 'history') || [];
   d.activities = (g(r, 'activities') || []).map(a => ({id: g(a, 'id', 'Activity_ID'), name: g(a, 'name', 'Activity_Name'), group: g(a, 'group', 'Activity_Group') || 'Other', phase: g(a, 'phase', 'Activity_Phase') || '',
     pre: String(g(a, 'pre', 'Prerequisite_Activity_ID') || ''), req: yes(g(a, 'req', 'Required_For_Availability')), cnt: yes(g(a, 'cnt', 'Requires_Count')), unit: g(a, 'unit', 'Default_Unit') || '', desc: String(g(a, 'desc', 'Description') || '').trim()}));
@@ -331,7 +333,7 @@ function normLoad(r) {
 function normSync(r) {
   return {
     log: (g(r, 'log') || []).map(l => ({bed: g(l, 'bedId', 'bed', 'Bed_ID') || '', act: g(l, 'act', 'Activity_Name') || '', worker: g(l, 'worker', 'Worker_ID') || '', end: g(l, 'end', 'End_Time') || null,
-      min: g(l, 'min', 'Elapsed_Minutes'), qty: g(l, 'qty', 'Quantity') || '', flag: !!g(l, 'flag'), rf: g(l, 'rf', 'reassignedFrom', 'Reassigned_From') || '', id: String(g(l, 'id') || ''), ver: !!g(l, 'ver'), pc: !!g(l, 'pcBy', 'pc'), verBy: g(l, 'verBy') || '', ovr: !!g(l, 'ovr')})),
+      verAt: g(l, 'verAt') || null, min: g(l, 'min', 'Elapsed_Minutes'), qty: g(l, 'qty', 'Quantity') || '', flag: !!g(l, 'flag'), rf: g(l, 'rf', 'reassignedFrom', 'Reassigned_From') || '', id: String(g(l, 'id') || ''), ver: !!g(l, 'ver'), pc: !!g(l, 'pcBy', 'pc'), verBy: g(l, 'verBy') || '', ovr: !!g(l, 'ovr')})),
     scouts: (g(r, 'scouts') || []).map(s => ({id: String(g(s, 'id', 'Finding_ID')), workerId: g(s, 'workerId', 'Worker_ID') || '', bed: g(s, 'bedId', 'bed', 'Bed_ID') || '',
       cohort: g(s, 'cohortId', 'Cohort_ID') || '',
       domains: Array.isArray(g(s, 'domains', 'Domains')) ? g(s, 'domains', 'Domains') : String(g(s, 'domains', 'Domains') || '').split(';').filter(Boolean),
@@ -389,7 +391,34 @@ function stepWho(bed, act, extra) {
   const ids = [].concat(extra || [], log.filter(l => l.bed === bed && l.act === act).map(l => l.worker), (D.tasks || []).filter(t => t.bed === bed && t.act === act).map(t => t.w)).filter(Boolean).map(String);
   return [...new Set(ids)];
 }
-function stepMeta(x) { const a = D.actByName[x.label]; return (a && a.desc ? '<div class="sub" style="margin-top:2px">' + esc(a.desc) + '</div>' : '') + '<div class="sub" style="margin-top:2px">' + stepWhoLine(x.who || []) + '</div>'; }
+function stepMeta(x) { const a = D.actByName[x.label]; return (a && a.desc ? '<div class="sub" style="margin-top:2px">' + esc(a.desc) + '</div>' : '') + stepRecord(x); }
+// Completed and verified dates, each worker's time, and the step's total against its budget per bed.
+function budgetTag(total, bud) {
+  if (!bud) return '<span class="vcw-nob">No budget set</span>';
+  const d = Math.round(total - bud);
+  return 'Budget ' + esc(fmtMins(bud)) + ' &middot; ' + (d > 0 ? '<span class="vcw-over">' + esc(fmtMins(d)) + ' over budget</span>' : '<span class="tag ok">' + (d < 0 ? esc(fmtMins(-d)) + ' under budget' : 'On budget') + '</span>');
+}
+function stepRecord(x) {
+  const line = h => '<div class="sub" style="margin-top:2px">' + h + '</div>';
+  const bed = x.bed, rows = (D.stepWork || []).filter(w => w.bed === bed && w.act === x.label);
+  if (!rows.length) return line(stepWhoLine(x.who || []));
+  const by = {};
+  rows.forEach(w => {
+    const p = by[w.wid] || (by[w.wid] = {name: w.ovr ? 'Manager override' : w.worker, min: 0, known: true, end: 0, verAt: 0, verBy: '', open: false, ovr: w.ovr});
+    if (w.min === '' || w.min == null) p.known = false; else p.min += Number(w.min);
+    p.end = Math.max(p.end, w.end || 0);
+    if (!w.verAt) p.open = true; else if (w.verAt > p.verAt) { p.verAt = w.verAt; p.verBy = w.verBy; }
+  });
+  const people = Object.values(by), worked = people.filter(p => !p.ovr);
+  const busy = (D.tasks || []).filter(t => t.bed === bed && t.act === x.label && !by[t.w]).map(t => wname(t.w));
+  const each = people.map(p => line('<b>' + esc(p.name) + '</b>' + (p.ovr ? '' : ' &middot; ' + (p.known ? esc(fmtMins(p.min)) : 'time not recorded')) +
+    '<br>Completed ' + (p.end ? esc(fmtStamp(p.end)) : 'date not recorded') +
+    ' &middot; ' + (p.open ? 'Not yet verified' : 'Verified ' + esc(fmtStamp(p.verAt)) + (p.verBy ? ' by ' + esc(p.verBy) : '')))).join('');
+  const still = busy.map(n => line('<b>' + esc(n) + '</b> &middot; not finished yet')).join('');
+  if (!worked.length || worked.some(p => !p.known)) return each + still;
+  const total = worked.reduce((t, p) => t + p.min, 0);
+  return each + still + line((worked.length > 1 ? 'Shared by ' + worked.length + ' workers, total ' : 'Total ') + '<b>' + esc(fmtMins(total)) + '</b>' + (busy.length ? ' so far' : '') + ' &middot; ' + budgetTag(total, Number((D.budgets || {})[x.label]) || 0));
+}
 function stepWhoLine(ids) { return ids.length ? 'Worker: <b>' + ids.map(id => esc(wname(id))).join(', ') + '</b>' : 'No worker assigned yet'; }
 function turnoverSteps(bed) {
   const gate = (D.gates || []).find(x => x.bed === bed && (x.kind === 'turnover' || !x.cohort));
@@ -917,7 +946,7 @@ function viewVerify() {
     const stepRows = (() => { const open = [], vdone = []; let lastSec2 = 0;
       steps.forEach(x => { const a = D.actByName[x.label], info = x.status === 'INFO'; if (info) return; const t = STEP_TAG[x.status] || NOT_DONE;
         const row = '<div class="rowtop" style="margin-top:6px"><span class="sub">' + esc(an(x.label)) + (a && PM_ASK[a.group] ? ' - ' + esc(PM_ASK[a.group]) : '') + '</span><span class="tag ' + t[0] + '">' + esc(t[1]) + '</span></div>';
-        (x.status === 'VERIFIED' ? vdone : open).push(row + stepMeta(x)); });
+        (x.status === 'VERIFIED' ? vdone : open).push(row + stepMeta(Object.assign({bed}, x))); });
       return (open.length ? '<div class="sub" style="margin-top:8px"><b>Still to do (' + open.length + ')</b></div>' + open.join('') : '') + (vdone.length ? '<details style="margin-top:8px"><summary class="sub" style="cursor:pointer"><b>' + vdone.length + ' verified step' + (vdone.length > 1 ? 's' : '') + '</b></summary>' + vdone.join('') + '</details>' : ''); })();
     return '<article class="row ' + (ready ? 'active' : 'attn') + '" data-go="' + (cs.length ? 'turnover' : 'bed') + '" data-arg="' + esc(bed) + '"><div class="qrow"><div class="grow"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span class="tag ' + (ready ? 'ok' : 'warn') + '">' + (ready ? (cs.length ? 'Ready to release' : 'Bed ready') : vok + ' of ' + req.length + ' required verified') + '</span></div>' +
       '<div class="act">' + (cs.length ? 'Verify turnover for ' + esc(cs.map(c => c.crop).join(', ')) : 'Required steps before the next planting') + '</div>' + stepRows +
@@ -926,7 +955,7 @@ function viewVerify() {
   const readyRows = v.readyBeds.map(bed => {
     const steps = gateSteps(bed), nv = steps.filter(x => x.status === 'VERIFIED').length;
     return '<details class="row active"><summary style="cursor:pointer;list-style:none"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span><span class="tag ok">Ready for planting</span> <span class="tag ok">' + nv + ' of ' + steps.length + ' verified</span></span></div></summary>' +
-      steps.map(x => '<div class="rowtop" style="margin-top:6px"><span class="sub">' + esc(an(x.label)) + '</span><span class="tag ok">Verified</span></div>' + stepMeta(x)).join('') +
+      steps.map(x => '<div class="rowtop" style="margin-top:6px"><span class="sub">' + esc(an(x.label)) + '</span><span class="tag ok">Verified</span></div>' + stepMeta(Object.assign({bed}, x))).join('') +
       '<div class="rowtop" style="margin-top:8px"><span></span><span class="tag" data-go="bed" data-arg="' + esc(bed) + '" style="cursor:pointer">Open bed &rsaquo;</span></div></details>';
   }).join('');
   const pend = {}; v.work.forEach(w => { pend[w.bed + '|' + w.act + '|' + w.end] = w.id; });
@@ -937,7 +966,7 @@ function viewVerify() {
   const bedBlocks = Object.keys(byBedR).map(bed => {
     const items = byBedR[bed].map(l => ({l, pid: pend[l.bed + '|' + l.act + '|' + l.end]}));
     const need = items.filter(x => x.pid), ovs = items.filter(x => !x.pid && x.l.ovr), ver = items.filter(x => !x.pid && !x.l.ovr);
-    const line = (x, tag) => '<div class="rowtop" style="margin-top:6px' + (x.pid ? ';cursor:pointer' : '') + '"' + (x.pid ? ' data-go="verifyWork" data-arg="' + esc(x.pid) + '"' : '') + '><span class="sub"><b>' + esc(an(x.l.act)) + '</b><br>' + esc(wname(x.l.worker)) + ', ' + esc(dayHead(x.l.end) + ' ' + fmtTime(x.l.end)) + (x.l.min !== '' && x.l.min != null ? ', ' + esc(fmtMins(Number(x.l.min))) : '') + (x.l.qty ? ', ' + esc(x.l.qty) : '') + (!x.pid && (logVerified(x.l) || {}).by ? ', verified by ' + esc(logVerified(x.l).by) : '') + '</span>' + tag + '</div>';
+    const line = (x, tag) => '<div class="rowtop" style="margin-top:6px' + (x.pid ? ';cursor:pointer' : '') + '"' + (x.pid ? ' data-go="verifyWork" data-arg="' + esc(x.pid) + '"' : '') + '><span class="sub"><b>' + esc(an(x.l.act)) + '</b><br>' + esc(wname(x.l.worker)) + ', ' + esc(dayHead(x.l.end) + ' ' + fmtTime(x.l.end)) + (x.l.min !== '' && x.l.min != null ? ', ' + esc(fmtMins(Number(x.l.min))) : '') + (x.l.qty ? ', ' + esc(x.l.qty) : '') + (!x.pid && (logVerified(x.l) || {}).by ? ', verified by ' + esc(logVerified(x.l).by) + (x.l.verAt ? ' on ' + esc(fmtStamp(x.l.verAt)) : '') : '') + '</span>' + tag + '</div>';
     const grp = (title, body) => body ? '<div class="sub" style="margin-top:10px"><b>' + title + '</b></div>' + body : '';
     // overrides: one line per batch (same time and person), steps listed underneath
     const batches = {};
