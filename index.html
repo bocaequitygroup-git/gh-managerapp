@@ -235,7 +235,7 @@ const DEMO = !/^https:\/\/script\.google\.com\/macros\//.test(WEB_APP_URL);   //
 /* ---------- state (the session token lives only here, in memory) ---------- */
 const S = {
   token: null, user: null, tab: 'today', loadedAt: 0, syncAt: 0, sync: null, netErr: '', online: navigator.onLine,
-  boardFilter: 'all', lookup: '', scoutBed: '', scoutDomain: '', scoutSev: 0, scoutStatus: 'OPEN', logWorker: '', logBed: '', logView: 'done',
+  boardFilter: 'all', lookup: '', scoutBay: '', scoutBed: '', scoutPeriod: 'ALL', scoutDomain: '', scoutSev: 0, scoutStatus: 'OPEN', logWorker: '', logBed: '', logView: 'done',
   showAllRoutine: false, showAllMust: false, showAllGrowing: false, reassigned: {}, reassignLog: [], sheet: null, refreshing: false, again: false,
   users: [], loginErr: '', vsel: new Set(), vf: {block: '', from: '', to: ''}, water: {data: null, gh4: null, at: 0, err: '', busy: false}
 };
@@ -1047,35 +1047,54 @@ function viewScout() {
   if (!S.sync) return '<h2 class="view">Scouting findings</h2><div class="empty">Loading findings.</div>';
   const today = new Date().toISOString().slice(0, 10);
   const due = s => !!s.recheck && s.recheck <= today;
-  const all = S.sync.scouts.slice().sort((x, y) => (due(y) - due(x)) || ((y.at || 0) - (x.at || 0)));
+  const byNum = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true});
+  const bedRec = id => D.beds.find(b => b.id === id) || {};
+  const bayOf = bed => bedRec(bed).bay || ((/^(GH-\d+)/i.exec(bed) || [])[1]) || bed;
+  const closed = s => !!s.disp && s.disp !== 'OPEN';
+  // Closed findings are dated by when they were completed; open findings by when they were logged.
+  const when = s => (closed(s) ? s.reviewedAt : s.at) || 0;
+  const sod = new Date(); sod.setHours(0, 0, 0, 0);
+  const since = {TODAY: sod.getTime(), D7: Date.now() - 7 * 864e5, D30: Date.now() - 30 * 864e5, ALL: 0}[S.scoutPeriod || 'ALL'];
   const st = S.scoutStatus || 'OPEN';
-  const list = all.filter(s => (st === 'ALL' || (s.disp || 'OPEN') === st) && (!S.scoutBed || s.bed === S.scoutBed) &&
-    (!S.scoutDomain || s.domains.includes(S.scoutDomain)) && s.sev >= (S.scoutSev || 0));
-  const beds = [...new Set(all.map(s => s.bed))].sort();
+  const bayF = S.scoutBay || '';
+  const all = S.sync.scouts.slice().sort((x, y) => (due(y) - due(x)) || ((y.at || 0) - (x.at || 0)));
+  const list = all.filter(s => (st === 'ALL' || (s.disp || 'OPEN') === st) && (!bayF || bayOf(s.bed) === bayF) &&
+    (!S.scoutBed || s.bed === S.scoutBed) && (!S.scoutDomain || s.domains.includes(S.scoutDomain)) &&
+    s.sev >= (S.scoutSev || 0) && when(s) >= since);
+  const bays = [...new Set(all.map(s => bayOf(s.bed)))].sort(byNum);
+  const beds = [...new Set(all.filter(s => !bayF || bayOf(s.bed) === bayF).map(s => s.bed))].sort(byNum);
   const domains = [...new Set(all.flatMap(s => s.domains))].sort();
   const label = v => v.replace(/_/g, ' ').toLowerCase();
   const color = n => n >= 4 ? '#B3261E' : n === 3 ? '#C77700' : n === 2 ? '#2F6FB0' : '#6B7A70';
-  const sel = (id, first, opts, cur) => '<select id="' + id + '" aria-label="' + first + '" style="padding:6px 8px;border-radius:8px;font-size:13px;max-width:100%">' +
+  const selStyle = 'padding:6px 8px;border-radius:8px;font-size:13px;max-width:100%';
+  // filter with a placeholder first option (cleared = no filter)
+  const sel = (id, first, opts, cur) => '<select id="' + id + '" aria-label="' + first + '" style="' + selStyle + '">' +
     '<option value="">' + first + '</option>' + opts.map(([v, l]) => '<option value="' + esc(v) + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>';
+  // choice with no placeholder: the current value is always visible
+  const pick = (id, label2, opts, cur) => '<select id="' + id + '" aria-label="' + label2 + '" style="' + selStyle + '">' +
+    opts.map(([v, l]) => '<option value="' + esc(v) + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>';
   const bar = '<div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 10px">' +
+    pick('scoutStatus', 'Status', [['OPEN', 'Open'], ['ALL', 'All statuses'], ['MONITOR', 'Monitor'], ['ACTION_DISPATCHED', 'Action dispatched'], ['RE_SCOUT', 'Re-scout'], ['QUARANTINE', 'Quarantine'], ['DISMISSED', 'Dismissed']], st) +
+    pick('scoutPeriod', 'Period', [['TODAY', 'Today'], ['D7', 'Last 7 days'], ['D30', 'Last 30 days'], ['ALL', 'All dates']], S.scoutPeriod || 'ALL') +
+    sel('scoutBay', 'All bays', bays.map(b => [b, bayName(b)]), bayF) +
     sel('scoutBed', 'All beds', beds.map(b => [b, b]), S.scoutBed) +
     sel('scoutDomain', 'All types', domains.map(d => [d, d]), S.scoutDomain) +
     sel('scoutSev', 'Any severity', [[2, 'Moderate and up'], [3, 'High and up'], [4, 'Critical']], S.scoutSev || '') +
-    sel('scoutStatus', 'Open', [['ALL', 'All'], ['MONITOR', 'Monitor'], ['ACTION_DISPATCHED', 'Action dispatched'], ['RE_SCOUT', 'Re-scout'], ['QUARANTINE', 'Quarantine'], ['DISMISSED', 'Dismissed']], st === 'OPEN' ? '' : st) +
     '</div>';
   const openN = all.filter(s => (s.disp || 'OPEN') === 'OPEN').length, dueN = all.filter(due).length;
-  const row = s => '<button type="button" data-go="scout" data-arg="' + esc(s.id) + '" style="display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;text-align:left;padding:9px 12px;border:0;border-top:1px solid #e3ebe6;background:#fff;font:inherit;cursor:pointer">' +
+  const dateText = s => { const t = when(s); return t ? new Date(t).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'}) : 'date not recorded'; };
+  // A finding is a link: blue, underlined title, blue edge and tint, and an "Open" label.
+  const row = s => '<button type="button" data-go="scout" data-arg="' + esc(s.id) + '" style="display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;text-align:left;padding:9px 12px;border:0;border-top:1px solid #e3ebe6;border-left:4px solid var(--blue);background:#F4F8FC;font:inherit;cursor:pointer">' +
     '<span style="width:9px;height:9px;border-radius:50%;background:' + color(s.sev) + '"></span>' +
-    '<span style="min-width:0"><span style="font-weight:600">' + esc(s.domains.join(', ') || 'No type') + '</span>' +
-      (s.disp && s.disp !== 'OPEN' ? ' <span class="tag wait">' + esc(label(s.disp)) + '</span>' : '') +
+    '<span style="min-width:0"><span style="font-weight:700;color:var(--blue);text-decoration:underline;text-underline-offset:3px">' + esc(s.domains.join(', ') || 'No type') + '</span>' +
+      (closed(s) ? ' <span class="tag wait">' + esc(label(s.disp)) + '</span>' : '') +
       (due(s) ? ' <span class="tag must">re-check</span>' : '') +
       '<div style="font-size:13px;color:#4f5d55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(s.note || 'No note') + '</div></span>' +
-    '<span style="font-size:12px;color:#4f5d55;text-align:right;white-space:nowrap">' + esc(wname(s.workerId)) + '<br>' + esc(ago(s.at)) + '</span></button>';
-  const groups = {};
-  list.forEach(s => { (groups[s.bed] = groups[s.bed] || []).push(s); });
-  const top = b => Math.max(...groups[b].map(s => s.sev || 0));
-  const block = bed => {
-    const items = groups[bed], n = items.filter(due).length, t = top(bed);
+    '<span style="font-size:12px;color:#4f5d55;text-align:right;white-space:nowrap">' + esc(wname(s.workerId)) + '<br>' +
+      (closed(s) ? 'Completed ' : 'Logged ') + esc(dateText(s)) + '<br>' + esc(ago(s.at)) +
+      '<br><b style="color:var(--blue);font-size:13px">Open &rsaquo;</b></span></button>';
+  const bedBlock = (bed, items) => {
+    const n = items.filter(due).length, t = Math.max(...items.map(s => s.sev || 0));
     return '<section style="border:1px solid #d9e2dc;border-radius:10px;margin-bottom:10px;overflow:hidden">' +
       '<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:#f4f7f5;flex-wrap:wrap">' +
       '<b>' + esc(bed) + '</b><span style="font-size:13px;color:#4f5d55">' + items.length + ' finding' + (items.length === 1 ? '' : 's') + '</span>' +
@@ -1083,10 +1102,21 @@ function viewScout() {
       '<span style="margin-left:auto;font-size:12px;font-weight:700;color:' + color(t) + '">' + esc(sevLabel(t)) + '</span></div>' +
       items.map(row).join('') + '</section>';
   };
-  const order = Object.keys(groups).sort((a, b) => (top(b) - top(a)) || a.localeCompare(b));
+  // Bay first, then the beds inside it.
+  const bayBlock = bay => {
+    const items = list.filter(s => bayOf(s.bed) === bay);
+    const bedIds = [...new Set(items.map(s => s.bed))].sort(byNum);
+    const n = items.filter(due).length;
+    return '<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:14px 0 6px">' +
+      '<h3 style="margin:0;font:700 20px/1.2 var(--disp)">' + esc(bayName(bay)) + '</h3>' +
+      '<span style="font-size:13px;color:#4f5d55">' + items.length + ' finding' + (items.length === 1 ? '' : 's') + '</span>' +
+      (n ? '<span class="tag must">' + n + ' re-check due</span>' : '') + '</div>' +
+      bedIds.map(bed => bedBlock(bed, items.filter(s => s.bed === bed))).join('');
+  };
+  const bayIds = [...new Set(list.map(s => bayOf(s.bed)))].sort(byNum);
   return '<h2 class="view" style="margin-bottom:2px">Scouting findings</h2>' +
     '<p class="hint" style="margin:0">' + list.length + ' shown · ' + openN + ' open · ' + dueN + ' re-check due</p>' + bar +
-    (order.length ? order.map(block).join('') : '<div class="empty">No findings match these filters.</div>');
+    (bayIds.length ? bayIds.map(bayBlock).join('') : '<div class="empty">No findings match these filters.</div>');
 }
 
 
@@ -1527,6 +1557,8 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const id = e.target.id;
+  if (id === 'scoutBay') { S.scoutBay = e.target.value; S.scoutBed = ''; render(); return; }
+  if (id === 'scoutPeriod') { S.scoutPeriod = e.target.value || 'ALL'; render(); return; }
   if (id === 'scoutBed') { S.scoutBed = e.target.value; render(); }
   if (id === 'scoutDomain') { S.scoutDomain = e.target.value; render(); return; }
   if (id === 'scoutSev') { S.scoutSev = Number(e.target.value) || 0; render(); return; }
