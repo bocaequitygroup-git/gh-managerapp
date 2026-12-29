@@ -1042,33 +1042,48 @@ function viewScout() {
   if (!S.sync) return '<h2 class="view">Scouting findings</h2><div class="empty">Loading findings.</div>';
   const today = new Date().toISOString().slice(0, 10);
   const due = s => !!s.recheck && s.recheck <= today;
-  const all = S.sync.scouts.slice().sort((a, b) => (due(b) - due(a)) || ((b.at || 0) - (a.at || 0)));
-  const beds = [...new Set(all.map(s => s.bed))].sort();
-  const domains = [...new Set(all.flatMap(s => s.domains))].sort();
+  const all = S.sync.scouts.slice().sort((x, y) => (due(y) - due(x)) || ((y.at || 0) - (x.at || 0)));
   const st = S.scoutStatus || 'OPEN';
-  const label = v => v.replace(/_/g, ' ').toLowerCase();
   const list = all.filter(s => (st === 'ALL' || (s.disp || 'OPEN') === st) && (!S.scoutBed || s.bed === S.scoutBed) &&
     (!S.scoutDomain || s.domains.includes(S.scoutDomain)) && s.sev >= (S.scoutSev || 0));
-  const stChips = [['OPEN', 'Open'], ['ALL', 'All'], ['MONITOR', 'Monitor'], ['ACTION_DISPATCHED', 'Action dispatched'], ['RE_SCOUT', 'Re-scout'], ['QUARANTINE', 'Quarantine'], ['DISMISSED', 'Dismissed']]
-    .map(([v, l]) => '<button class="chip" data-scoutstatus="' + v + '" aria-pressed="' + (st === v) + '">' + l + '</button>').join('');
-  const sevChips = [[0, 'Any severity'], [2, 'Moderate and up'], [3, 'High and up'], [4, 'Critical']].map(([v, l]) =>
-    '<button class="chip" data-scoutsev="' + v + '" aria-pressed="' + (S.scoutSev === v) + '">' + l + '</button>').join('');
-  const domChips = '<button class="chip" data-scoutdom="" aria-pressed="' + (!S.scoutDomain) + '">All types</button>' +
-    domains.map(d => '<button class="chip" data-scoutdom="' + esc(d) + '" aria-pressed="' + (S.scoutDomain === d) + '">' + esc(d) + '</button>').join('');
-  const rows = list.map(s => '<article class="row sev' + s.sev + '" data-go="scout" data-arg="' + esc(s.id) + '"><div class="rowtop"><span class="bed">' + esc(s.bed) +
-    '</span><span class="tag ' + (s.sev >= 4 ? 'must' : s.sev === 3 ? 'warn' : 'wait') + '">' + sevLabel(s.sev) + '</span></div>' +
-    '<div class="tags">' + s.domains.map(d => '<span class="tag wait">' + esc(d) + '</span>').join('') +
-    (s.disp && s.disp !== 'OPEN' ? '<span class="tag wait">' + esc(label(s.disp)) + '</span>' : '') +
-    (due(s) ? '<span class="tag must">re-check due</span>' : '') + '</div>' +
-    (s.note ? '<div class="act" style="font-weight:400">' + esc(s.note) + '</div>' : '') +
-    '<div class="facts"><b>' + esc(wname(s.workerId)) + '</b><span>' + esc(ago(s.at)) + '</span></div></article>').join('');
-  return '<h2 class="view">Scouting findings</h2><p class="hint">The most recent 50 findings from the field. Worker entries are never changed.</p>' +
-    '<label for="scoutBed" style="margin-top:4px">Bed</label><select id="scoutBed"><option value="">All beds</option>' +
-    beds.map(b => '<option' + (S.scoutBed === b ? ' selected' : '') + '>' + esc(b) + '</option>').join('') + '</select>' +
-    '<div class="chips">' + domChips + '</div><div class="chips">' + sevChips + '</div><div class="chips">' + stChips + '</div>' +
-    '<h3 class="subh">Findings · showing ' + list.length + ' of ' + all.length + '</h3>' +
-    (rows || '<div class="empty">No findings match these filters.</div>');
+  const beds = [...new Set(all.map(s => s.bed))].sort();
+  const domains = [...new Set(all.flatMap(s => s.domains))].sort();
+  const label = v => v.replace(/_/g, ' ').toLowerCase();
+  const color = n => n >= 4 ? '#B3261E' : n === 3 ? '#C77700' : n === 2 ? '#2F6FB0' : '#6B7A70';
+  const sel = (id, first, opts, cur) => '<select id="' + id + '" aria-label="' + first + '" style="padding:6px 8px;border-radius:8px;font-size:13px;max-width:100%">' +
+    '<option value="">' + first + '</option>' + opts.map(([v, l]) => '<option value="' + esc(v) + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>';
+  const bar = '<div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 10px">' +
+    sel('scoutBed', 'All beds', beds.map(b => [b, b]), S.scoutBed) +
+    sel('scoutDomain', 'All types', domains.map(d => [d, d]), S.scoutDomain) +
+    sel('scoutSev', 'Any severity', [[2, 'Moderate and up'], [3, 'High and up'], [4, 'Critical']], S.scoutSev || '') +
+    sel('scoutStatus', 'Open', [['ALL', 'All'], ['MONITOR', 'Monitor'], ['ACTION_DISPATCHED', 'Action dispatched'], ['RE_SCOUT', 'Re-scout'], ['QUARANTINE', 'Quarantine'], ['DISMISSED', 'Dismissed']], st === 'OPEN' ? '' : st) +
+    '</div>';
+  const openN = all.filter(s => (s.disp || 'OPEN') === 'OPEN').length, dueN = all.filter(due).length;
+  const row = s => '<button type="button" data-go="scout" data-arg="' + esc(s.id) + '" style="display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;text-align:left;padding:9px 12px;border:0;border-top:1px solid #e3ebe6;background:#fff;font:inherit;cursor:pointer">' +
+    '<span style="width:9px;height:9px;border-radius:50%;background:' + color(s.sev) + '"></span>' +
+    '<span style="min-width:0"><span style="font-weight:600">' + esc(s.domains.join(', ') || 'No type') + '</span>' +
+      (s.disp && s.disp !== 'OPEN' ? ' <span class="tag wait">' + esc(label(s.disp)) + '</span>' : '') +
+      (due(s) ? ' <span class="tag must">re-check</span>' : '') +
+      '<div style="font-size:13px;color:#4f5d55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(s.note || 'No note') + '</div></span>' +
+    '<span style="font-size:12px;color:#4f5d55;text-align:right;white-space:nowrap">' + esc(wname(s.workerId)) + '<br>' + esc(ago(s.at)) + '</span></button>';
+  const groups = {};
+  list.forEach(s => { (groups[s.bed] = groups[s.bed] || []).push(s); });
+  const top = b => Math.max(...groups[b].map(s => s.sev || 0));
+  const block = bed => {
+    const items = groups[bed], n = items.filter(due).length, t = top(bed);
+    return '<section style="border:1px solid #d9e2dc;border-radius:10px;margin-bottom:10px;overflow:hidden">' +
+      '<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:#f4f7f5;flex-wrap:wrap">' +
+      '<b>' + esc(bed) + '</b><span style="font-size:13px;color:#4f5d55">' + items.length + ' finding' + (items.length === 1 ? '' : 's') + '</span>' +
+      (n ? '<span class="tag must">' + n + ' re-check due</span>' : '') +
+      '<span style="margin-left:auto;font-size:12px;font-weight:700;color:' + color(t) + '">' + esc(sevLabel(t)) + '</span></div>' +
+      items.map(row).join('') + '</section>';
+  };
+  const order = Object.keys(groups).sort((a, b) => (top(b) - top(a)) || a.localeCompare(b));
+  return '<h2 class="view" style="margin-bottom:2px">Scouting findings</h2>' +
+    '<p class="hint" style="margin:0">' + list.length + ' shown · ' + openN + ' open · ' + dueN + ' re-check due</p>' + bar +
+    (order.length ? order.map(block).join('') : '<div class="empty">No findings match these filters.</div>');
 }
+
 
 /* Activity log and reassignments */
 function viewLog() {
@@ -1508,6 +1523,9 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const id = e.target.id;
   if (id === 'scoutBed') { S.scoutBed = e.target.value; render(); }
+  if (id === 'scoutDomain') { S.scoutDomain = e.target.value; render(); return; }
+  if (id === 'scoutSev') { S.scoutSev = Number(e.target.value) || 0; render(); return; }
+  if (id === 'scoutStatus') { S.scoutStatus = e.target.value || 'OPEN'; render(); return; }
   else if (id === 'logWorker') { S.logWorker = e.target.value; render(); }
   else if (id === 'logBed') { S.logBed = e.target.value; render(); }
 });
