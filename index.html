@@ -467,6 +467,11 @@ function windowText(c) {
 }
 const STAGE_TEXT = {PRE_PLANTING: 'Waiting to plant', GROWING: 'Growing', HARVEST_READY: 'Ready to harvest', HARVEST_COMPLETE: 'Harvest complete', TERMINATED: 'Crop terminated'};
 
+/* Session kept for this browser tab, so a page refresh does not sign the manager out. Cleared on sign-out or expiry. */
+const MGR_AUTH = 'ghm.auth';
+function saveAuth() { try { sessionStorage.setItem(MGR_AUTH, JSON.stringify({token: S.token, user: S.user})); } catch (e) {} }
+function clearAuth() { try { sessionStorage.removeItem(MGR_AUTH); } catch (e) {} }
+
 /* ---------- API (live Apps Script, or the built-in demo backend) ---------- */
 async function api(action, payload) {
   const body = Object.assign({action, token: S.token}, payload || {});
@@ -488,7 +493,7 @@ async function api(action, payload) {
   }
   return data;
 }
-function expire() { S.token = null; S.user = null; S.loginErr = 'Your session ended. Sign in again.'; closeSheet(); render(); }
+function expire() { clearAuth(); S.token = null; S.user = null; S.loginErr = 'Your session ended. Sign in again.'; closeSheet(); render(); }
 
 /* ---------- refresh ---------- */
 const needSync = () => ['today', 'verify', 'ready', 'done', 'scout', 'log'].includes(S.tab);
@@ -1154,7 +1159,7 @@ async function onLogin(e) {
     const r = await api('login', {user: id, pin, app: 'gh_managerapp', device: navigator.userAgent});
     const u = r.user || {};
     if (!MANAGER_ROLES.includes(String(g(u, 'role') || '').toLowerCase())) throw new Error('This account is not a manager or founder. Use the worker app instead.');
-    S.token = r.token; S.user = {id: g(u, 'id'), name: g(u, 'name') || id, role: g(u, 'role')}; S.loginErr = ''; S.tab = 'today';
+    S.token = r.token; S.user = {id: g(u, 'id'), name: g(u, 'name') || id, role: g(u, 'role')}; S.loginErr = ''; S.tab = 'today'; saveAuth();
     D = emptyData(); S.sync = null; S.loadedAt = 0; S.netErr = '';
     render(); refresh();
   } catch (ex) {
@@ -1164,7 +1169,7 @@ async function onLogin(e) {
 }
 async function logout() {
   const tk = S.token; try { if (tk && !DEMO) await api('wLogout', {token: tk}); } catch (e) {}
-  S.token = null; S.user = null; S.sync = null; S.reassignLog = []; S.reassigned = {}; D = emptyData(); S.loginErr = ''; closeSheet(); render();
+  clearAuth(); S.token = null; S.user = null; S.sync = null; S.reassignLog = []; S.reassigned = {}; D = emptyData(); S.loginErr = ''; closeSheet(); render();
 }
 
 /* ---------- toast ---------- */
@@ -1643,6 +1648,22 @@ async function mockApi(action, p) {
 
 /* ---------- start ---------- */
 (async function boot() {
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(MGR_AUTH) || 'null'); } catch (e) { saved = null; }
+  if (saved && saved.token) {
+    S.token = saved.token; S.user = saved.user || null;
+    try {
+      const r = await api('whoami');
+      const u = r.user || {};
+      if (!MANAGER_ROLES.includes(String(u.role || '').toLowerCase())) throw new Error('This account is not a manager or founder.');
+      S.user = {id: u.id, name: u.name || u.id, role: u.role};
+      saveAuth();
+      render(); refresh();
+    } catch (e) {
+      // Keep the session through a network hiccup; end it when the server refuses it.
+      if (!/reach|took longer|unexpected reply/i.test(e.message)) { clearAuth(); S.token = null; S.user = null; S.loginErr = 'Your session ended. Sign in again.'; }
+    }
+  }
   render();
   try { S.users = (await api('users')).users || []; render(); } catch (e) { /* the login form still works without the user list */ }
 })();
