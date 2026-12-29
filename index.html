@@ -235,7 +235,7 @@ const DEMO = !/^https:\/\/script\.google\.com\/macros\//.test(WEB_APP_URL);   //
 /* ---------- state (the session token lives only here, in memory) ---------- */
 const S = {
   token: null, user: null, tab: 'today', loadedAt: 0, syncAt: 0, sync: null, netErr: '', online: navigator.onLine,
-  boardFilter: 'all', lookup: '', scoutBed: '', scoutDomain: '', scoutSev: 0, logWorker: '', logBed: '', logView: 'done',
+  boardFilter: 'all', lookup: '', scoutBed: '', scoutDomain: '', scoutSev: 0, scoutStatus: 'OPEN', logWorker: '', logBed: '', logView: 'done',
   showAllRoutine: false, showAllMust: false, showAllGrowing: false, reassigned: {}, reassignLog: [], sheet: null, refreshing: false, again: false,
   users: [], loginErr: '', vsel: new Set(), vf: {block: '', from: '', to: ''}, water: {data: null, gh4: null, at: 0, err: '', busy: false}
 };
@@ -334,10 +334,13 @@ function normSync(r) {
   return {
     log: (g(r, 'log') || []).map(l => ({bed: g(l, 'bedId', 'bed', 'Bed_ID') || '', act: g(l, 'act', 'Activity_Name') || '', worker: g(l, 'worker', 'Worker_ID') || '', end: g(l, 'end', 'End_Time') || null,
       verAt: g(l, 'verAt') || null, min: g(l, 'min', 'Elapsed_Minutes'), qty: g(l, 'qty', 'Quantity') || '', flag: !!g(l, 'flag'), rf: g(l, 'rf', 'reassignedFrom', 'Reassigned_From') || '', id: String(g(l, 'id') || ''), ver: !!g(l, 'ver'), pc: !!g(l, 'pcBy', 'pc'), verBy: g(l, 'verBy') || '', ovr: !!g(l, 'ovr')})),
+    holds: g(r, 'holds') || {},
     scouts: (g(r, 'scouts') || []).map(s => ({id: String(g(s, 'id', 'Finding_ID')), workerId: g(s, 'workerId', 'Worker_ID') || '', bed: g(s, 'bedId', 'bed', 'Bed_ID') || '',
       cohort: g(s, 'cohortId', 'Cohort_ID') || '',
       domains: Array.isArray(g(s, 'domains', 'Domains')) ? g(s, 'domains', 'Domains') : String(g(s, 'domains', 'Domains') || '').split(';').filter(Boolean),
       sev: Number(g(s, 'sev', 'Severity')) || 1, severityLabel: g(s, 'severityLabel', 'Severity_Label') || '',
+      disp: String(g(s, 'disp', 'Disposition_Status') || 'OPEN').toUpperCase(), mNote: g(s, 'mNote', 'Manager_Note') || '', reviewedAt: g(s, 'reviewedAt') || 0,
+      managerId: g(s, 'managerId', 'Manager_ID') || '', recheck: g(s, 'recheck', 'Re_Check_Due') || '', linkedTask: g(s, 'linkedTask', 'Linked_Task_ID') || '',
       note: g(s, 'note', 'Notes') || '', photoUrl: g(s, 'photoUrl', 'Photo_URL') || '', status: g(s, 'status', 'Status') || 'OPEN', at: g(s, 'at', 'Logged_At') || null}))
   };
 }
@@ -1029,21 +1032,42 @@ function viewDone() {
 }
 
 /* Scouting */
+/* Dispositions are recorded by the server (scoutDisposition). Raw worker entries are never changed. */
+async function sendDisposition(s, disp, label) {
+  await api('scoutDisposition', {id: s.id, disp: disp, note: val('dNote'), recheck: val('dRecheck'), w: val('dWorker'), act: val('dAct'),
+    date: new Date().toISOString().slice(0, 10)});
+  return {toast: 'Finding ' + label};
+}
 function viewScout() {
   if (!S.sync) return '<h2 class="view">Scouting findings</h2><div class="empty">Loading findings.</div>';
-  const all = S.sync.scouts.slice().sort((a, b) => (b.at || 0) - (a.at || 0));
+  const today = new Date().toISOString().slice(0, 10);
+  const due = s => !!s.recheck && s.recheck <= today;
+  const all = S.sync.scouts.slice().sort((a, b) => (due(b) - due(a)) || ((b.at || 0) - (a.at || 0)));
   const beds = [...new Set(all.map(s => s.bed))].sort();
   const domains = [...new Set(all.flatMap(s => s.domains))].sort();
-  const list = all.filter(s => (!S.scoutBed || s.bed === S.scoutBed) && (!S.scoutDomain || s.domains.includes(S.scoutDomain)) && s.sev >= (S.scoutSev || 0));
-  const sevChips = [[0, 'Any severity'], [2, 'Moderate and up'], [3, 'High and up'], [4, 'Critical']].map(([v, l]) => '<button class="chip" data-scoutsev="' + v + '" aria-pressed="' + (S.scoutSev === v) + '">' + l + '</button>').join('');
-  const domChips = '<button class="chip" data-scoutdom="" aria-pressed="' + (!S.scoutDomain) + '">All types</button>' + domains.map(d => '<button class="chip" data-scoutdom="' + esc(d) + '" aria-pressed="' + (S.scoutDomain === d) + '">' + esc(d) + '</button>').join('');
-  const rows = list.map(s => '<article class="row sev' + s.sev + '" data-go="scout" data-arg="' + esc(s.id) + '"><div class="rowtop"><span class="bed">' + esc(s.bed) + '</span><span class="tag ' + (s.sev >= 4 ? 'must' : s.sev === 3 ? 'warn' : 'wait') + '">' + sevLabel(s.sev) + '</span></div>' +
-    '<div class="tags">' + s.domains.map(d => '<span class="tag wait">' + esc(d) + '</span>').join('') + '</div>' + (s.note ? '<div class="act" style="font-weight:400">' + esc(s.note) + '</div>' : '') +
+  const st = S.scoutStatus || 'OPEN';
+  const label = v => v.replace(/_/g, ' ').toLowerCase();
+  const list = all.filter(s => (st === 'ALL' || (s.disp || 'OPEN') === st) && (!S.scoutBed || s.bed === S.scoutBed) &&
+    (!S.scoutDomain || s.domains.includes(S.scoutDomain)) && s.sev >= (S.scoutSev || 0));
+  const stChips = [['OPEN', 'Open'], ['ALL', 'All'], ['MONITOR', 'Monitor'], ['ACTION_DISPATCHED', 'Action dispatched'], ['RE_SCOUT', 'Re-scout'], ['QUARANTINE', 'Quarantine'], ['DISMISSED', 'Dismissed']]
+    .map(([v, l]) => '<button class="chip" data-scoutstatus="' + v + '" aria-pressed="' + (st === v) + '">' + l + '</button>').join('');
+  const sevChips = [[0, 'Any severity'], [2, 'Moderate and up'], [3, 'High and up'], [4, 'Critical']].map(([v, l]) =>
+    '<button class="chip" data-scoutsev="' + v + '" aria-pressed="' + (S.scoutSev === v) + '">' + l + '</button>').join('');
+  const domChips = '<button class="chip" data-scoutdom="" aria-pressed="' + (!S.scoutDomain) + '">All types</button>' +
+    domains.map(d => '<button class="chip" data-scoutdom="' + esc(d) + '" aria-pressed="' + (S.scoutDomain === d) + '">' + esc(d) + '</button>').join('');
+  const rows = list.map(s => '<article class="row sev' + s.sev + '" data-go="scout" data-arg="' + esc(s.id) + '"><div class="rowtop"><span class="bed">' + esc(s.bed) +
+    '</span><span class="tag ' + (s.sev >= 4 ? 'must' : s.sev === 3 ? 'warn' : 'wait') + '">' + sevLabel(s.sev) + '</span></div>' +
+    '<div class="tags">' + s.domains.map(d => '<span class="tag wait">' + esc(d) + '</span>').join('') +
+    (s.disp && s.disp !== 'OPEN' ? '<span class="tag wait">' + esc(label(s.disp)) + '</span>' : '') +
+    (due(s) ? '<span class="tag must">re-check due</span>' : '') + '</div>' +
+    (s.note ? '<div class="act" style="font-weight:400">' + esc(s.note) + '</div>' : '') +
     '<div class="facts"><b>' + esc(wname(s.workerId)) + '</b><span>' + esc(ago(s.at)) + '</span></div></article>').join('');
-  return '<h2 class="view">Scouting findings</h2><p class="hint">The most recent 50 findings from the field.</p>' +
-    '<label for="scoutBed" style="margin-top:4px">Bed</label><select id="scoutBed"><option value="">All beds</option>' + beds.map(b => '<option' + (S.scoutBed === b ? ' selected' : '') + '>' + esc(b) + '</option>').join('') + '</select>' +
-    '<div class="chips" role="group" aria-label="Finding type">' + domChips + '</div><div class="chips" role="group" aria-label="Severity">' + sevChips + '</div>' +
-    section('Findings', 'Showing ' + list.length + ' of ' + all.length, rows, 'No findings match these filters.');
+  return '<h2 class="view">Scouting findings</h2><p class="hint">The most recent 50 findings from the field. Worker entries are never changed.</p>' +
+    '<label for="scoutBed" style="margin-top:4px">Bed</label><select id="scoutBed"><option value="">All beds</option>' +
+    beds.map(b => '<option' + (S.scoutBed === b ? ' selected' : '') + '>' + esc(b) + '</option>').join('') + '</select>' +
+    '<div class="chips">' + domChips + '</div><div class="chips">' + sevChips + '</div><div class="chips">' + stChips + '</div>' +
+    '<h3 class="subh">Findings · showing ' + list.length + ' of ' + all.length + '</h3>' +
+    (rows || '<div class="empty">No findings match these filters.</div>');
 }
 
 /* Activity log and reassignments */
@@ -1368,15 +1392,43 @@ const SHEETS = {
   scout(id) {
     const s = S.sync && S.sync.scouts.find(x => x.id === id); if (!s) return gone('That finding');
     const photo = s.photoUrl ? '<p class="act"><a href="' + esc(s.photoUrl) + '" target="_blank" rel="noopener"><img src="' + esc(s.photoUrl) + '" alt="Scouting photo" style="max-width:100%;border-radius:8px;display:block;margin-top:6px"></a></p>' : '';
-    openSheet('Finding on ' + s.bed, kv([['Severity', sevLabel(s.sev)], ['Type', s.domains.join(', ') || 'None'], ['Reported by', wname(s.workerId)], ['When', s.at ? new Date(s.at).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) : '']]) + (s.note ? '<p class="act" style="font-weight:400">' + esc(s.note) + '</p>' : '') + photo,
-      cancelBtn + '<button class="btn" data-do="bed">Open bed</button><button class="btn primary" data-do="task">Assign follow-up</button>', {
-        bed: async () => ({open: ['bed', s.bed]}), task: async () => ({open: ['dispatch', s.bed + '::']})
-      });
+    const cur = s.disp || 'OPEN';
+    const status = cur === 'OPEN' ? '' : '<div class="note">Current: ' + esc(cur.replace(/_/g, ' ').toLowerCase()) + (s.mNote ? ' · ' + esc(s.mNote) : '') + (s.linkedTask ? ' · task ' + esc(s.linkedTask) : '') + '</div>';
+    const guide = s.sev >= 3 ? 'High or critical: dispatch an action, request a re-scout, or quarantine the bed. A dismissal needs a note.'
+      : s.sev === 2 ? 'Moderate: monitor with a re-check date, or dispatch an action.'
+      : 'Low: acknowledge and monitor, or dismiss with a note.';
+    const emph = s.sev >= 3 ? {dispatch: 1, rescout: 1, quarantine: 1} : {monitor: 1};
+    const defDate = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+    const byGroup = {}; D.activities.forEach(a => { (byGroup[a.group] = byGroup[a.group] || []).push(a); });
+    const actOpts = '<option value="">Choose an activity</option>' + Object.keys(byGroup).map(gr => '<optgroup label="' + esc(gr) + '">' +
+      byGroup[gr].map(a => '<option value="' + esc(a.name) + '">' + esc((a.id ? a.id + ' - ' : '') + a.name) + '</option>').join('') + '</optgroup>').join('');
+    const workerOpts = '<option value="">Choose a worker</option>' + D.workers.map(w => '<option value="' + esc(w.id) + '">' + esc(w.name) + '</option>').join('');
+    const body = kv([['Severity', sevLabel(s.sev)], ['Type', s.domains.join(', ') || 'None'], ['Bed', s.bed], ['Reported by', wname(s.workerId)],
+      ['When', s.at ? new Date(s.at).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) : '']]) +
+      (s.note ? '<p class="act" style="font-weight:400">' + esc(s.note) + '</p>' : '') + photo + status +
+      '<div class="note">' + guide + '</div>' +
+      '<label for="dNote">Manager note (required for re-scout, quarantine and dismiss)</label><textarea id="dNote" rows="2" maxlength="300"></textarea>' +
+      '<label for="dRecheck">Re-check by (optional)</label><input id="dRecheck" type="date" value="' + defDate + '">' +
+      '<label for="dWorker">Dispatch to (dispatch only)</label><select id="dWorker">' + workerOpts + '</select>' +
+      '<label for="dAct">Activity (dispatch only)</label><select id="dAct">' + actOpts + '</select>';
+    const btn = (key, text) => '<button class="btn' + (emph[key] ? ' primary' : '') + '" data-do="' + key + '">' + text + '</button>';
+    openSheet('Finding on ' + s.bed, body, cancelBtn + btn('dismiss', 'Dismiss') + btn('monitor', 'Monitor') + btn('rescout', 'Re-scout') +
+      btn('quarantine', 'Quarantine bed') + btn('dispatch', 'Dispatch action'), {
+      monitor: () => sendDisposition(s, 'MONITOR', 'monitored'),
+      rescout: () => sendDisposition(s, 'RE_SCOUT', 're-scout requested'),
+      quarantine: () => sendDisposition(s, 'QUARANTINE', 'bed quarantined'),
+      dispatch: () => sendDisposition(s, 'ACTION_DISPATCHED', 'action dispatched'),
+      dismiss: () => sendDisposition(s, 'DISMISSED', 'dismissed')
+    });
   },
   bed(bed) {
     const b = D.bedMap[bed]; if (!b) return toast('No bed matches ' + bed, true);
     const cs = cohortsOn(bed), tk = tasksOn(bed), handlers = {assign: async () => ({open: ['dispatch', bed + '::']})}; let body = kv([['Bay', bayName(b.bay)], ['Length', b.len ? b.len + ' ft' : '']]);
     if (!b.ok) { body += '<div class="note">This bed is not verified for use. Workers cannot start tasks here until you verify it.</div>'; handlers.verifyBed = async () => { await api('verifyBed', {bed}); return {toast: bed + ' verified for use'}; }; }
+    const hold = S.sync && S.sync.holds && S.sync.holds[bed];
+    if (hold) { body += '<div class="note">On hold: ' + esc(hold.note || 'quarantine') + '. Routine work is paused until a manager clears the hold.</div>' +
+      '<label for="clearNote">Clear note (required)</label><input id="clearNote"><p><button class="btn primary" data-do="clearHold">Clear hold</button></p>';
+      handlers.clearHold = async () => { await api('clearBedHold', {bed: bed, note: val('clearNote')}); return {toast: bed + ' hold cleared'}; }; }
     if (!cs.length) body += '<div class="empty">No crop on this bed.</div>';
     cs.forEach((c, i) => {
       const acts = [];
@@ -1446,6 +1498,7 @@ document.addEventListener('click', e => {
   const tab = t.closest('[data-tab]'); if (tab) { S.tab = tab.dataset.tab; if (tab.dataset.logview) S.logView = tab.dataset.logview; render(); window.scrollTo(0, 0); if (needSync() && Date.now() - S.syncAt > 20000) refresh({sync: true}); if (S.tab === 'today' || S.tab === 'board') loadWater(); return; }
   const f = t.closest('[data-filter]'); if (f) { S.boardFilter = f.dataset.filter; render(); return; }
   const sd = t.closest('[data-scoutdom]'); if (sd) { S.scoutDomain = sd.dataset.scoutdom; render(); return; }
+  const sst = t.closest('[data-scoutstatus]'); if (sst) { S.scoutStatus = sst.dataset.scoutstatus; render(); return; }
   const ss = t.closest('[data-scoutsev]'); if (ss) { S.scoutSev = Number(ss.dataset.scoutsev); render(); return; }
   const lv = t.closest('[data-logview]'); if (lv) { S.logView = lv.dataset.logview; render(); return; }
   const tg = t.closest('[data-toggle]'); if (tg) { if (tg.dataset.toggle === 'routine') S.showAllRoutine = !S.showAllRoutine; else if (tg.dataset.toggle === 'must') S.showAllMust = !S.showAllMust; else S.showAllGrowing = !S.showAllGrowing; render(); return; }
