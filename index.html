@@ -182,6 +182,13 @@ input.vsel{width:24px;height:24px;accent-color:var(--leaf)}
 .bedpick{display:flex;align-items:center;gap:10px;margin:0;padding:8px 4px;font-weight:600;min-height:44px}
 .bedpick input{width:22px;height:22px;flex:none;margin:0}
 .baygrp{margin:12px 0 2px;font-size:13px;font-weight:700;color:var(--ink2);text-transform:uppercase;letter-spacing:.04em}
+.step{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px}
+.step .rowtop b{font-size:15px}
+.kvr{display:grid;grid-template-columns:96px 1fr;gap:8px;font-size:14px;margin-top:3px}
+.kvr>span:first-child{color:var(--ink2)}
+.who{border-top:1px dashed var(--line);margin-top:6px;padding-top:4px;font-size:14px}
+details.vx>summary::after{content:'Open \25BE';display:block;text-align:right;font-weight:700;font-size:14px;color:var(--leaf);margin-top:4px}
+details.vx[open]>summary::after{content:'Close \25B4'}
 </style>
 <style>.vcw-filters{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;background:#f4f8f5;border:1px solid #d3ddd5;border-radius:10px;padding:10px 12px;margin:6px 0}
 .vcw-filters label{display:grid;gap:3px;font-size:12px;color:#5d6d64}.vcw-filters select,.vcw-filters input{border:1px solid #d3ddd5;border-radius:8px;padding:6px 8px;font:inherit;background:#fff}
@@ -402,9 +409,7 @@ function budgetTag(total, bud) {
   return 'Budget ' + esc(fmtMins(bud)) + ' &middot; ' + (d > 0 ? '<span class="vcw-over">' + esc(fmtMins(d)) + ' over budget</span>' : '<span class="tag ok">' + (d < 0 ? esc(fmtMins(-d)) + ' under budget' : 'On budget') + '</span>');
 }
 function stepRecord(x) {
-  const line = h => '<div class="sub" style="margin-top:2px">' + h + '</div>';
   const bed = x.bed, rows = (D.stepWork || []).filter(w => w.bed === bed && w.act === x.label);
-  if (!rows.length) return line(stepWhoLine(x.who || []));
   const by = {};
   rows.forEach(w => {
     const p = by[w.wid] || (by[w.wid] = {name: w.ovr ? 'Manager override' : w.worker, min: 0, known: true, end: 0, verAt: 0, verBy: '', open: false, ovr: w.ovr});
@@ -414,14 +419,19 @@ function stepRecord(x) {
   });
   const people = Object.values(by), worked = people.filter(p => !p.ovr);
   const busy = (D.tasks || []).filter(t => t.bed === bed && t.act === x.label && !by[t.w]).map(t => wname(t.w));
-  const each = people.map(p => line('<b>' + esc(p.name) + '</b>' + (p.ovr ? '' : ' &middot; ' + (p.known ? esc(fmtMins(p.min)) : 'time not recorded')) +
-    '<br>Completed ' + (p.end ? esc(fmtStamp(p.end)) : 'date not recorded') +
-    ' &middot; ' + (p.open ? 'Not yet verified' : 'Verified ' + esc(fmtStamp(p.verAt)) + (p.verBy ? ' by ' + esc(p.verBy) : '')))).join('');
-  const still = busy.map(n => line('<b>' + esc(n) + '</b> &middot; not finished yet')).join('');
-  if (!worked.length || worked.some(p => !p.known)) return each + still;
-  const total = worked.reduce((t, p) => t + p.min, 0);
-  return each + still + line((worked.length > 1 ? 'Shared by ' + worked.length + ' workers, total ' : 'Total ') + '<b>' + esc(fmtMins(total)) + '</b>' + (busy.length ? ' so far' : '') + ' &middot; ' + budgetTag(total, Number((D.budgets || {})[x.label]) || 0));
+  const assigned = [...new Set(worked.map(p => p.name).concat(busy, rows.length ? [] : (x.who || []).map(id => wname(id))))];
+  const kv = (k, v) => '<div class="kvr"><span>' + k + '</span><span>' + v + '</span></div>';
+  const each = people.map(p => '<div class="who"><div><b>' + esc(p.name) + '</b>' + (p.ovr ? '' : ' &middot; ' + (p.known ? esc(fmtMins(p.min)) : 'time not recorded')) + '</div>' +
+    kv('Completed', p.end ? esc(fmtStamp(p.end)) : 'date not recorded') +
+    kv('Verified', p.open ? 'Not yet' : '&#10003; ' + esc(fmtStamp(p.verAt)) + (p.verBy ? ' by ' + esc(p.verBy) : ''))).join('</div>') + (people.length ? '</div>' : '');
+  const head = kv('Assigned', assigned.length ? '<b>' + assigned.map(esc).join(', ') + '</b>' : (people.length ? 'Manager override' : 'No worker yet')) +
+    (busy.length ? kv('Still working', busy.map(esc).join(', ')) : '') + (rows.length ? '' : kv('Completed', 'Not yet') + kv('Verified', 'Not yet'));
+  let total = '';
+  if (worked.length && worked.every(p => p.known)) { const t = worked.reduce((n, p) => n + p.min, 0);
+    total = kv('Total time', '<b>' + esc(fmtMins(t)) + '</b>' + (busy.length ? ' so far' : '') + ' &middot; ' + budgetTag(t, Number((D.budgets || {})[x.label]) || 0)); }
+  return head + each + total;
 }
+function stepBlock(x, title, tag, cls, body) { return '<div class="step"><div class="rowtop"><b>' + title + '</b><span class="tag ' + cls + '">' + tag + '</span></div>' + body + '</div>'; }
 function stepWhoLine(ids) { return ids.length ? 'Worker: <b>' + ids.map(id => esc(wname(id))).join(', ') + '</b>' : 'No worker assigned yet'; }
 function turnoverSteps(bed) {
   const gate = (D.gates || []).find(x => x.bed === bed && (x.kind === 'turnover' || !x.cohort));
@@ -909,6 +919,9 @@ function vfilter(list) {
   return list.filter(w => (!f.block || String(w.bed).split('-').slice(0, 2).join('-') === f.block) &&
     (w.end ? Number(w.end) >= from && Number(w.end) <= to : !(f.from || f.to)));
 }
+// Verify screen: what the manager opened or closed stays that way through the automatic refresh.
+const OPEN = {};
+const openAttr = (k, dflt) => ((k in OPEN ? OPEN[k] : dflt) ? ' open' : '');
 function viewVerify() {
   const v = verifyData();
   const plantRows = v.plant.map(c => {
@@ -953,17 +966,17 @@ function viewVerify() {
     const stepRowsAll = steps.map(x => { const a = D.actByName[x.label], sc = secOf(a), head = sc !== lastSec ? '<div class="sub" style="margin-top:8px"><b>' + esc(SEC[sc]) + '</b></div>' : ''; lastSec = sc; const info = x.status === 'INFO', t = info ? ['', x.note] : (STEP_TAG[x.status] || NOT_DONE); return head + '<div class="rowtop" style="margin-top:6px' + (info ? ';opacity:.6' : '') + '"><span class="sub">' + esc(an(x.label)) + (a && PM_ASK[a.group] ? ' - ' + esc(PM_ASK[a.group]) : '') + '</span><span class="tag ' + t[0] + '"' + (info ? ' style="font-weight:400;font-size:12px"' : '') + '>' + esc(t[1]) + '</span></div>' + (info ? '' : stepMeta(x)); }).join('');
     const stepRows = (() => { const open = [], vdone = []; let lastSec2 = 0;
       steps.forEach(x => { const a = D.actByName[x.label], info = x.status === 'INFO'; if (info) return; const t = STEP_TAG[x.status] || NOT_DONE;
-        const row = '<div class="rowtop" style="margin-top:6px"><span class="sub">' + esc(an(x.label)) + (a && PM_ASK[a.group] ? ' - ' + esc(PM_ASK[a.group]) : '') + '</span><span class="tag ' + t[0] + '">' + esc(t[1]) + '</span></div>';
-        (x.status === 'VERIFIED' ? vdone : open).push(row + stepMeta(Object.assign({bed}, x))); });
-      return (open.length ? '<div class="sub" style="margin-top:8px"><b>Still to do (' + open.length + ')</b></div>' + open.join('') : '') + (vdone.length ? '<details style="margin-top:8px"><summary class="sub" style="cursor:pointer"><b>' + vdone.length + ' verified step' + (vdone.length > 1 ? 's' : '') + '</b></summary>' + vdone.join('') + '</details>' : ''); })();
+        const row = stepBlock(x, esc(an(x.label)) + (a && PM_ASK[a.group] ? ' - ' + esc(PM_ASK[a.group]) : ''), x.status === 'VERIFIED' ? '&#10003; Complete and verified' : esc(t[1]), t[0], stepMeta(Object.assign({bed}, x)));
+        (x.status === 'VERIFIED' ? vdone : open).push(row); });
+      return (open.length ? '<div class="sub" style="margin-top:8px"><b>Still to do (' + open.length + ')</b></div>' + open.join('') : '') + (vdone.length ? '<details class="vx" data-k="turn:' + esc(bed) + '"' + openAttr('turn:' + bed, false) + ' style="margin-top:8px"><summary class="sub" style="cursor:pointer"><b>' + vdone.length + ' verified step' + (vdone.length > 1 ? 's' : '') + '</b></summary>' + vdone.join('') + '</details>' : ''); })();
     return '<article class="row ' + (ready ? 'active' : 'attn') + '" data-go="' + (cs.length ? 'turnover' : 'bed') + '" data-arg="' + esc(bed) + '"><div class="qrow"><div class="grow"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span class="tag ' + (ready ? 'ok' : 'warn') + '">' + (ready ? (cs.length ? 'Ready to release' : 'Bed ready') : vok + ' of ' + req.length + ' required verified') + '</span></div>' +
       '<div class="act">' + (cs.length ? 'Verify turnover for ' + esc(cs.map(c => c.crop).join(', ')) : 'Required steps before the next planting') + '</div>' + stepRows +
       '<div class="sub" style="margin-top:6px">' + (ready ? (cs.length ? 'Every required step is verified. Verifying frees the bed for the next planting.' : 'Every required step is verified. The bed is ready for its next planting.') : 'The bed is ready once every step above is verified, in any order.') + '</div></div>' + ICON.chev + '</div></article>';
   }).join('');
   const readyRows = v.readyBeds.map(bed => {
     const steps = gateSteps(bed), nv = steps.filter(x => x.status === 'VERIFIED').length;
-    return '<details class="row active"><summary style="cursor:pointer;list-style:none"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span><span class="tag ok">Ready for planting</span> <span class="tag ok">' + nv + ' of ' + steps.length + ' verified</span></span></div></summary>' +
-      steps.map(x => '<div class="rowtop" style="margin-top:6px"><span class="sub">' + esc(an(x.label)) + '</span><span class="tag ok">Verified</span></div>' + stepMeta(Object.assign({bed}, x))).join('') +
+    return '<details class="row active vx" data-k="ready:' + esc(bed) + '"' + openAttr('ready:' + bed, false) + '><summary style="cursor:pointer;list-style:none"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span><span class="tag ok">Ready for planting</span> <span class="tag ok">' + nv + ' of ' + steps.length + ' verified</span></span></div></summary>' +
+      steps.map(x => stepBlock(x, esc(an(x.label)), '&#10003; Complete and verified', 'ok', stepMeta(Object.assign({bed}, x)))).join('') +
       '<div class="rowtop" style="margin-top:8px"><span></span><span class="tag" data-go="bed" data-arg="' + esc(bed) + '" style="cursor:pointer">Open bed &rsaquo;</span></div></details>';
   }).join('');
   const pend = {}; v.work.forEach(w => { pend[w.bed + '|' + w.act + '|' + w.end] = w.id; });
@@ -974,7 +987,11 @@ function viewVerify() {
   const bedBlocks = Object.keys(byBedR).map(bed => {
     const items = byBedR[bed].map(l => ({l, pid: pend[l.bed + '|' + l.act + '|' + l.end]}));
     const need = items.filter(x => x.pid), ovs = items.filter(x => !x.pid && x.l.ovr), ver = items.filter(x => !x.pid && !x.l.ovr);
-    const line = (x, tag) => '<div class="rowtop" style="margin-top:6px' + (x.pid ? ';cursor:pointer' : '') + '"' + (x.pid ? ' data-go="verifyWork" data-arg="' + esc(x.pid) + '"' : '') + '><span class="sub"><b>' + esc(an(x.l.act)) + '</b><br>' + esc(wname(x.l.worker)) + ', ' + esc(dayHead(x.l.end) + ' ' + fmtTime(x.l.end)) + (x.l.min !== '' && x.l.min != null ? ', ' + esc(fmtMins(Number(x.l.min))) : '') + (x.l.qty ? ', ' + esc(x.l.qty) : '') + (!x.pid && (logVerified(x.l) || {}).by ? ', verified by ' + esc(logVerified(x.l).by) + (x.l.verAt ? ' on ' + esc(fmtStamp(x.l.verAt)) : '') : '') + '</span>' + tag + '</div>';
+    const line = (x, tag) => { const lv = x.pid ? null : logVerified(x.l) || {}, kv = (k, v) => '<div class="kvr"><span>' + k + '</span><span>' + v + '</span></div>';
+      return '<div class="step"' + (x.pid ? ' style="cursor:pointer" data-go="verifyWork" data-arg="' + esc(x.pid) + '"' : '') + '><div class="rowtop"><b>' + esc(an(x.l.act)) + '</b>' + tag + '</div>' +
+        kv('Worker', '<b>' + esc(wname(x.l.worker)) + '</b>' + (x.l.min !== '' && x.l.min != null ? ' &middot; ' + esc(fmtMins(Number(x.l.min))) : '') + (x.l.qty ? ' &middot; ' + esc(x.l.qty) : '')) +
+        kv('Completed', esc(dayHead(x.l.end) + ' ' + fmtTime(x.l.end))) +
+        kv('Verified', x.pid ? 'Not yet' : '&#10003; ' + (x.l.verAt ? esc(fmtStamp(x.l.verAt)) : '') + (lv.by ? ' by ' + esc(lv.by) : '')) + '</div>'; };
     const grp = (title, body) => body ? '<div class="sub" style="margin-top:10px"><b>' + title + '</b></div>' + body : '';
     // overrides: one line per batch (same time and person), steps listed underneath
     const batches = {};
@@ -982,7 +999,7 @@ function viewVerify() {
     const ovHtml = Object.keys(batches).sort((p, q) => q - p).map(k => { const g = batches[k], f = g[0].l, by = (logVerified(f) || {}).by || 'Manager';
       return '<div style="margin-top:6px"><div class="sub"><b>' + g.length + ' step' + (g.length > 1 ? 's' : '') + ' overridden</b> by ' + esc(by) + ', ' + esc(dayHead(f.end) + ' ' + fmtTime(f.end)) + '</div><div class="sub" style="opacity:.8">' + g.map(x => esc(an(x.l.act))).join('<br>') + '</div></div>'; }).join('');
     const sum = (need.length ? '<span class="tag warn">' + need.length + ' need verification</span> ' : '') + (ver.length ? '<span class="tag ok">' + ver.length + ' verified</span> ' : '') + (ovs.length ? '<span class="tag ok">' + ovs.length + ' overridden</span>' : '');
-    return {bed, need: need.length, html: '<details class="row ' + (need.length ? 'attn' : 'routine') + '"' + (need.length ? ' open' : '') + '><summary style="cursor:pointer;list-style:none"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span>' + sum + '</span></div></summary>' +
+    return {bed, need: need.length, html: '<details class="row vx ' + (need.length ? 'attn' : 'routine') + '" data-k="recent:' + esc(bed) + '"' + openAttr('recent:' + bed, need.length > 0) + '><summary style="cursor:pointer;list-style:none"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span>' + sum + '</span></div></summary>' +
       grp('Needs your verification', need.map(x => line(x, '<span class="tag warn">Verify</span>')).join('')) + grp('Verified', ver.map(x => line(x, '<span class="tag ok">Verified</span>')).join('')) + grp('Overridden', ovHtml) + '</details>'};
   });
   const recentRows = bedBlocks.sort((x, y) => (y.need > 0) - (x.need > 0) || bedNum(x.bed).localeCompare(bedNum(y.bed))).map(x => x.html).join('');
@@ -1534,10 +1551,11 @@ function stopScan() { scanning = false; if (scanStream) scanStream.getTracks().f
 $('#scanStop').addEventListener('click', stopScan);
 
 /* ---------- global events ---------- */
-document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('water')) S.waterOpen = e.target.open; }, true);
+document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.k; if (k) OPEN[k] = e.target.open; if (e.target.classList && e.target.classList.contains('water')) S.waterOpen = e.target.open; }, true);
 document.addEventListener('click', e => {
   const t = e.target;
   const close = t.closest('[data-close]'); if (close) { closeSheet(); return; }
+  if (t.closest('details.vx > summary')) return;
   const doBtn = t.closest('[data-do]'); if (doBtn && S.sheet) { runDo(doBtn); return; }
   if (t.closest('summary')) return;
   const tt = t.closest('[data-tt]'); if (tt) { S.todayTab = tt.dataset.tt; render(); window.scrollTo(0, 0); return; }
@@ -1709,6 +1727,23 @@ document.addEventListener('change', e => {
 document.addEventListener('click', e => {
   if (e.target.closest('[data-vfany]') && S.vf) { S.vf.from = ''; S.vf.to = ''; S.vsel = new Set(); render(); }
 });
+</script>
+<style>.wn{font-weight:700}.wn0{color:#1D4ED8}.wn1{color:#7E22CE}.wn2{color:#B45309}.wn3{color:#BE185D}.wn4{color:#0E7490}.wn5{color:#4338CA}.wn6{color:#854D0E}.wn7{color:#9F1239}</style>
+<script>
+/* Each worker's name gets its own colour, the same on every screen. New workers get a colour from their name. */
+(function(){
+const FIXED={'linda may':0,'jon creem':1,'lisa griffin':2,'james clay':3,'jessica luka':4};
+const SKIP='.wn,script,style,select,option,textarea,button,svg';
+const rx=n=>n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const slot=n=>{const k=n.toLowerCase();return k in FIXED?FIXED[k]:[...k].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,0)%8};
+function names(){try{return [...new Set(D.workers.map(w=>w.name).filter(Boolean).map(String))]}catch(e){return[]}}
+function paint(root){const L=names();if(!L.length)return;
+ const re=new RegExp('('+L.sort((a,b)=>b.length-a.length).map(rx).join('|')+')'),w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),todo=[];
+ for(let t=root.nodeType==3?root:w.nextNode();t;t=w.nextNode()){if(re.test(t.nodeValue)&&t.parentElement&&!t.parentElement.closest(SKIP))todo.push(t);if(t===root)break}
+ todo.forEach(t=>{const f=document.createDocumentFragment();t.nodeValue.split(re).forEach((p,i)=>{if(i%2){const s=document.createElement('span');s.className='wn wn'+slot(p);s.textContent=p;f.appendChild(s)}else if(p)f.appendChild(document.createTextNode(p))});t.replaceWith(f)})}
+new MutationObserver(m=>m.forEach(x=>x.addedNodes.forEach(n=>{if(n.isConnected&&(n.nodeType==1||n.nodeType==3))paint(n)}))).observe(document.body,{childList:true,subtree:true});
+paint(document.body);
+})();
 </script>
 </body>
 </html>
