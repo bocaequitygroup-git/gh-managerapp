@@ -1211,6 +1211,49 @@ function irrPlantingRow(p) {
 function irrSelectOptions(list, value, label) {
   return list.map(x => '<option value="' + esc(value(x)) + '">' + esc(label(x)) + '</option>').join('');
 }
+/* ----- Manager-directed run on a GROWING bed. The same form is used on the Irrigation tab and from a bed. ----- */
+const UNSCHEDULED = '<span class="tag warn">Unscheduled (GROWING)</span>';
+function irrAssignForm(d, pre, bed) {
+  const beds = d.growingBeds || [], ws = d.workers || [];
+  if (!beds.length) return '<div class="empty">No bed has a growing crop.</div>';
+  const bedOpts = beds.map(b => '<option value="' + esc(b.cohort_id) + '"' + (b.bed_id === bed ? ' selected' : '') + '>' +
+    esc(b.bed_id + ' · ' + b.crop_name + ' · ' + b.cohort_id + (b.had_existing_schedule ? '' : ' · Unscheduled (GROWING)')) + '</option>').join('');
+  return '<div class="sheetform"><label>Growing bed<select id="' + pre + 'Bed" data-irrbed="' + pre + '">' + (bed ? '' : '<option value="">Choose a bed</option>') + bedOpts + '</select></label>' +
+    '<p class="sub" id="' + pre + 'Info"></p>' +
+    '<label>Assign to<select id="' + pre + 'Worker"><option value="">Choose a worker</option>' + irrSelectOptions(ws, x => x.id, x => x.name + ' (' + x.role + ')') + '</select></label>' +
+    '<label>Gallons<input id="' + pre + 'Vol" type="number" min="0" step="0.1" inputmode="decimal"></label>' +
+    '<label>Duration in seconds (optional)<input id="' + pre + 'Dur" type="number" min="0" step="1" inputmode="numeric"></label>' +
+    '<label>Reason code (required)<input id="' + pre + 'Reason" placeholder="e.g. HEAT_RELIEF"></label>' +
+    '<label id="' + pre + 'BypassRow" hidden>Why there is no schedule (optional)<input id="' + pre + 'Bypass"></label>' +
+    '<p class="sub">Creates a run for one worker. No routine schedule is created or changed.</p></div>';
+}
+const irrGrowing = (d, pre) => ((d && d.growingBeds) || []).find(b => b.cohort_id === val(pre + 'Bed'));
+function irrBedInfo(d, pre) {
+  const info = $('#' + pre + 'Info'); if (!info) return;
+  const b = irrGrowing(d, pre);
+  info.innerHTML = b ? esc(b.crop_id + ' · zone ' + b.zone_id) + (b.had_existing_schedule === false ? ' ' + UNSCHEDULED : '') : '';
+  $('#' + pre + 'BypassRow').hidden = !b || b.had_existing_schedule !== false;
+}
+/** Reads the form and returns the request, or throws with what is missing. */
+function irrAssignPayload(d, pre) {
+  const b = irrGrowing(d, pre); if (!b) throw new Error('Choose a growing bed.');
+  const gal = Number(val(pre + 'Vol')), dur = val(pre + 'Dur');
+  if (!val(pre + 'Worker')) throw new Error('Choose a worker.');
+  if (!(gal > 0)) throw new Error('Enter gallons greater than 0.');
+  if (dur && !(Number(dur) > 0)) throw new Error('Duration must be more than 0 seconds.');
+  if (!val(pre + 'Reason')) throw new Error('Enter a reason code.');
+  const p = {bed_id: b.bed_id, zone_id: b.zone_id, cohort_id: b.cohort_id, crop_id: b.crop_id, assigned_worker_id: val(pre + 'Worker'),
+    authorized_volume_gal: gal, reason_code: val(pre + 'Reason')};
+  if (dur) p.authorized_duration_sec = Number(dur);
+  if (b.had_existing_schedule === false && val(pre + 'Bypass')) p.schedule_bypass_reason = val(pre + 'Bypass');
+  return p;
+}
+const irrAssignedText = r => 'Irrigation assigned on ' + r.bed_id + ' (' + r.activity_id + ')' + (r.had_existing_schedule === false ? ', Unscheduled (GROWING)' : '');
+document.addEventListener('change', e => {
+  const pre = e.target.dataset && e.target.dataset.irrbed; if (!pre) return;
+  if (pre === 'irrDr') irrBedInfo(S.irr, pre); else if (S.sheet) irrBedInfo(S.sheet.irr, pre);
+});
+
 function viewIrr() {
   const intro = '<p class="sub">Irrigation planning and overrides. These are separate from the bed-readiness checks on the Verify tab.</p>' +
     '<p class="sub">Nothing on this tab opens or closes a valve. Valve authorization stays with the PLC, which is not connected until Phase 4.</p>';
@@ -1218,9 +1261,7 @@ function viewIrr() {
   const d = S.irr;
   if (!d || (d.busy && !d.pendingPlantings)) return intro + '<div class="empty">Loading irrigation…</div>';
   if (d.err) return intro + '<div class="empty">' + esc(d.err) + '</div><div class="btns"><button class="btn" data-irr="refresh">Try again</button></div>';
-  const pend = d.pendingPlantings || [], acts = d.activities || [], ws = d.workers || [], zones = d.zones || [], sf = d.shortfalls || [];
-  const workerOpts = irrSelectOptions(ws, x => x.id, x => x.name + ' (' + x.role + ')');
-  const zoneList = '<datalist id="irrZones">' + zones.map(z => '<option value="' + esc(z) + '">').join('') + '</datalist>';
+  const pend = d.pendingPlantings || [], acts = d.activities || [], sf = d.shortfalls || [];
   const originOpts = irrSelectOptions(acts.filter(a => a.run_kind !== 'MANUAL_TOPUP'), x => x.activity_id,
     x => x.activity_id + ' · ' + (x.bed_id || x.zone_id) + ' · ' + x.state + (x.bed_inspection_result ? ' · ' + x.bed_inspection_result : ''));
   const pendOpts = irrSelectOptions(pend, x => x.zone_profile_id, x => (x.bed_id || x.cohort_id) + ' · ' + (x.crop_id || ''));
@@ -1231,13 +1272,8 @@ function viewIrr() {
       '<label>Reason (required)<input id="irrOvReason" placeholder="Why the planting gate is being bypassed"></label>' +
       '<div class="btns"><button class="btn danger" data-irr="override">Override planting schedule</button></div>' +
       '<p class="sub">Records OVERRIDDEN, the override reason, your name and the time, and the planting date if none is set.</p></div>', '') +
-    section('Directed run', '', '<div class="sheetform">' +
-      '<label>Assign to<select id="irrDrWorker"><option value="">Choose a worker</option>' + workerOpts + '</select></label>' +
-      '<label>Zone<input id="irrDrZone" list="irrZones" placeholder="Zone"></label>' + zoneList +
-      '<label>Gallons<input id="irrDrVol" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Gallons"></label>' +
-      '<label>Reason code (required)<input id="irrDrReason" placeholder="e.g. HEAT_RELIEF"></label>' +
-      '<div class="btns"><button class="btn primary" data-irr="directed">Start directed run</button></div>' +
-      '<p class="sub">Creates a Manager-directed run for one worker. The routine irrigation schedule is not changed.</p></div>', '') +
+    section('Assign irrigation', plural((d.growingBeds || []).length, 'growing bed'), irrAssignForm(d, 'irrDr') +
+      '<div class="btns"><button class="btn primary" data-irr="directed">Assign irrigation</button></div>', '') +
     section('Manual top-up', '', '<div class="sheetform">' +
       '<label>Originating activity<select id="irrTuOrigin"><option value="">Choose an activity</option>' + originOpts + '</select></label>' +
       '<label>Gallons (exact, as entered)<input id="irrTuGal" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Gallons"></label>' +
@@ -1250,7 +1286,7 @@ function viewIrr() {
       '<div class="act">' + esc(a.activity_id) + ' · ' + esc(a.worker_name || 'unassigned') + '</div>' +
       '<div class="sub">' + (a.topup_activity_ids.length ? 'Top-up granted: ' + a.topup_activity_ids.map(esc).join(', ') : 'No top-up granted yet') + '</div></div></article>').join(''), 'No shortfall inspections on record.') +
     section('Recent irrigation activities', String(acts.length), acts.slice(0, 50).map(a =>
-      '<article class="row"><div class="grow"><div class="rowtop"><span class="bed">' + esc(a.activity_id) + '</span><span class="tag">' + esc(a.run_kind) + '</span>' + irrPlcChip() + '</div>' +
+      '<article class="row"><div class="grow"><div class="rowtop"><span class="bed">' + esc(a.activity_id) + '</span><span class="tag">' + esc(a.run_kind) + '</span>' + (a.had_existing_schedule === false ? UNSCHEDULED : '') + irrPlcChip() + '</div>' +
       '<div class="sub">' + esc(a.bed_id || a.zone_id) + ' · ' + esc(a.worker_name || 'unassigned') + ' · ' + esc(a.state) +
       (a.authorized_volume_gal !== '' ? ' · ' + esc(a.authorized_volume_gal) + ' gal' : '') + '</div></div></article>').join(''), 'No irrigation activities yet.') +
     section('Override log', String(d.overrides ? d.overrides.length : 0), (d.overrides || []).slice(0, 50).map(o =>
@@ -1273,13 +1309,8 @@ document.addEventListener('click', async e => {
     call = ['overridePlantingSchedule', {zone_profile_id: v('irrOvPick'), override_reason: v('irrOvReason'), override_target: 'PLANTING_SCHEDULE'}]; done = 'Planting overridden';
   }
   if (act === 'directed') {
-    const gal = Number(v('irrDrVol'));
-    if (!v('irrDrWorker')) { toast('Choose a worker.', true); return; }
-    if (!v('irrDrZone')) { toast('Enter a zone.', true); return; }
-    if (v('irrDrVol') && !(gal > 0)) { toast('Gallons must be more than 0.', true); return; }
-    if (!v('irrDrVol')) { toast('Enter gallons.', true); return; }
-    if (!v('irrDrReason')) { toast('Enter a reason code.', true); return; }
-    call = ['createManagerDirectedActivity', {assigned_worker_id: v('irrDrWorker'), zone_id: v('irrDrZone'), authorized_volume_gal: gal, reason_code: v('irrDrReason')}]; done = 'Directed run created';
+    try { call = ['createManagerDirectedActivity', irrAssignPayload(S.irr, 'irrDr')]; }
+    catch (x) { toast(x.message, true); return; }
   }
   if (act === 'topup') {
     const gal = Number(v('irrTuGal'));
@@ -1294,7 +1325,8 @@ document.addEventListener('click', async e => {
     const r = await api(call[0], call[1]);
     // A verified planting can still fail to get a schedule; say so instead of reporting plain success.
     if (r.scheduleStatus === 'DATA_EXCEPTION') toast('Planting verified, but no schedule was made: ' + (r.dataExceptions || []).join('; '), true);
-    else toast(done);
+    else toast(act === 'directed' ? irrAssignedText(r) : done);
+    document.querySelectorAll('[id^="irr"]').forEach(el => { if ('value' in el && el.tagName !== 'BUTTON') el.value = ''; });
   } catch (e) {
     toast(e.message, true);
   }
@@ -1313,8 +1345,11 @@ function render() {
   if (!URL_OK) { app.innerHTML = '<div class="login"><h1>GH Manager</h1><p class="err" role="alert">' + esc(URL_ERROR) + '</p></div>'; return; }
   if (!S.token) { app.innerHTML = loginHtml(); const f = $('#loginForm'); if (f) f.addEventListener('submit', onLogin); return; }
   const y = window.scrollY;
+  const typed = S.tab === 'irr' ? [...app.querySelectorAll('input[id^="irr"],select[id^="irr"]')].map(el => [el.id, el.value]) : [];
   app.innerHTML = headerHtml() + bannerHtml() + '<main id="main" tabindex="-1">' + (S.loadedAt || S.tab === 'irr' ? viewHtml() : notLoadedHtml()) + '</main>' + navHtml() +
     (S.loadedAt && ['board', 'today'].includes(S.tab) ? '<button class="fab" data-go="dispatch" data-arg="">Assign task</button>' : '');
+  typed.forEach(([id, v]) => { const el = document.getElementById(id); if (el && v) el.value = v; });
+  if (S.tab === 'irr') irrBedInfo(S.irr, 'irrDr');
   window.scrollTo(0, y);
 }
 
@@ -1611,6 +1646,16 @@ const SHEETS = {
       dismiss: () => sendDisposition(s, 'DISMISSED', 'dismissed')
     });
   },
+  async assignIrrigation(bed) {
+    if (!irrIsManager()) return toast('Irrigation actions are for the Manager role only.', true);
+    let d;
+    try { d = await api('getManagerIrrigationView'); } catch (e) { return toast(e.message, true); }
+    if (!(d.growingBeds || []).some(x => x.bed_id === bed)) return toast('No growing crop on ' + bed + '.', true);
+    openSheet('Assign irrigation, ' + bed, irrAssignForm(d, 'irrBd', bed), cancelBtn + '<button class="btn primary" data-do="ok">Assign irrigation</button>', {
+      ok: async () => { const r = await api('createManagerDirectedActivity', irrAssignPayload(d, 'irrBd')); if (S.irr) S.irr.at = 0; return {toast: irrAssignedText(r)}; }
+    });
+    S.sheet.irr = d; irrBedInfo(d, 'irrBd');
+  },
   bed(bed) {
     const b = D.bedMap[bed]; if (!b) return toast('No bed matches ' + bed, true);
     const cs = cohortsOn(bed), tk = tasksOn(bed), handlers = {assign: async () => ({open: ['dispatch', bed + '::']})}; let body = kv([['Bay', bayName(b.bay)], ['Length', b.len ? b.len + ' ft' : '']]);
@@ -1631,6 +1676,10 @@ const SHEETS = {
         acts.map(([l, k]) => '<button class="btn sm" data-do="c' + i + k + '">' + esc(l) + '</button>').join('') + '</div></article>';
       acts.forEach(([l, k]) => { handlers['c' + i + k] = async () => k === 'turnover' ? {open: ['turnover', bed]} : k === 'harvestCrew' ? {open: ['dispatch', bed + '::' + ((harvestActFor(bed) || {}).name || '')]} : {open: [k, c.id]}; });
     });
+    if (irrIsManager() && cs.some(c => c.stage === 'GROWING')) {
+      body += '<div class="btns"><button class="btn primary" data-do="irrigate">Assign irrigation</button></div>';
+      handlers.irrigate = async () => ({open: ['assignIrrigation', bed]});
+    }
     if (tk.length) body += '<h2 class="sec" style="font-size:20px">Open tasks</h2>' + tk.map(t => '<div class="check"><span class="t">' + esc(t.act) + '<br><small>' + esc(wname(t.w)) + '</small></span><button class="btn sm" data-do="t' + esc(t.sid) + '">Manage</button></div>').join('');
     tk.forEach(t => { handlers['t' + t.sid] = async () => ({open: ['task', t.sid]}); });
     openSheet(bed, body, cancelBtn + (b.ok ? '' : '<button class="btn" data-do="verifyBed">Verify bed for use</button>') + '<button class="btn primary" data-do="assign">Assign task</button>', handlers);
