@@ -37,7 +37,7 @@ button{cursor:pointer}
 @keyframes spin{to{transform:rotate(360deg)}}
 .state{display:flex;gap:8px;align-items:center;margin-top:6px;font-size:14px}
 .dot{width:12px;height:12px;border-radius:50%;background:#6FE29B;flex:none}
-.dot.demo{background:#FFD27A}.dot.off{background:#FF8A80}
+.dot.off{background:#FF8A80}
 .banner{background:var(--ambert);color:#4A2700;border-bottom:3px solid var(--amber);padding:10px 14px;font-weight:700}
 .banner.bad{background:var(--redt);color:#650F08;border-color:var(--red)}
 
@@ -138,7 +138,6 @@ nav.tabs button[aria-current="page"]{background:var(--leaft);color:var(--leafd);
 .login h1{font:700 52px/.95 var(--disp);margin:0 0 6px;color:var(--leafd)}
 .login p{color:var(--ink2);margin:0 0 18px}
 .login .btn{width:100%;margin-top:18px}
-.login .demo{margin-top:20px}
 
 .ops{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
 .ops h3{margin:0 0 10px;font-family:var(--disp);font-size:20px}
@@ -182,13 +181,6 @@ input.vsel{width:24px;height:24px;accent-color:var(--leaf)}
 .bedpick{display:flex;align-items:center;gap:10px;margin:0;padding:8px 4px;font-weight:600;min-height:44px}
 .bedpick input{width:22px;height:22px;flex:none;margin:0}
 .baygrp{margin:12px 0 2px;font-size:13px;font-weight:700;color:var(--ink2);text-transform:uppercase;letter-spacing:.04em}
-.step{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px}
-.step .rowtop b{font-size:15px}
-.kvr{display:grid;grid-template-columns:96px 1fr;gap:8px;font-size:14px;margin-top:3px}
-.kvr>span:first-child{color:var(--ink2)}
-.who{border-top:1px dashed var(--line);margin-top:6px;padding-top:4px;font-size:14px}
-details.vx>summary::after{content:'Open \25BE';display:block;text-align:right;font-weight:700;font-size:14px;color:var(--leaf);margin-top:4px}
-details.vx[open]>summary::after{content:'Close \25B4'}
 </style>
 <style>.vcw-filters{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;background:#f4f8f5;border:1px solid #d3ddd5;border-radius:10px;padding:10px 12px;margin:6px 0}
 .vcw-filters label{display:grid;gap:3px;font-size:12px;color:#5d6d64}.vcw-filters select,.vcw-filters input{border:1px solid #d3ddd5;border-radius:8px;padding:6px 8px;font:inherit;background:#fff}
@@ -228,19 +220,21 @@ details.vx[open]>summary::after{content:'Close \25B4'}
    GH Manager (GH-Managerapp.html): manager and founder console for the VPOS-GH greenhouse system.
    Talks to Code_GH.gs (the Apps Script web app that is bound to the VPOS-GH sheet).
 
-   SETUP: deploy Code_GH.gs as a Web app (Execute as: Me, Who has access: Anyone),
-   then paste the /exec URL between the quotes below.
-   Set to the GH SCRIPT deployment (version 4). Leave it empty to run in demo mode with built-in sample data (any 4 to 8 digit PIN).
+   SETUP: deploy the GH Apps Script project as a Web app (Execute as: Me, Who has access: Anyone),
+   then set WEB_APP_URL below to its /exec URL. The app is live only: without a valid URL it
+   shows a configuration error and sends nothing.
    ==================================================================================== */
-const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxbukcrEuHnzMVhf6j3BEjOCo-GR_h3oq6RRMTVqNki0eXf1imSWwXyKX3s1S-SndVXsA/exec';   // the NEW GH deployment's /exec URL (Code_GH.gs, build phase3 or later)
+const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxbukcrEuHnzMVhf6j3BEjOCo-GR_h3oq6RRMTVqNki0eXf1imSWwXyKX3s1S-SndVXsA/exec';   // the GH deployment's /exec URL
 const REQUEST_TIMEOUT_MS = 60000;
 const BOARD_REFRESH_MS = 60000;
 
 const MANAGER_ROLES = ['manager', 'founder', 'owner'];
-const DEMO = !/^https:\/\/script\.google\.com\/macros\//.test(WEB_APP_URL);   // demo until a real /exec URL is pasted
+const URL_OK = /^https:\/\/script\.google\.com\/(a\/)?macros\/([^/\s]+\/)?s\/[\w-]+\/exec$/.test(WEB_APP_URL);
+const URL_ERROR = 'Configuration error: WEB_APP_URL is missing or is not a deployed Apps Script /exec URL. Set it near the top of the script in this file, then reload.';
 
 /* ---------- state (the session token lives only here, in memory) ---------- */
 const S = {
+  irr: null,
   token: null, user: null, tab: 'today', loadedAt: 0, syncAt: 0, sync: null, netErr: '', online: navigator.onLine,
   boardFilter: 'all', lookup: '', scoutBay: '', scoutBed: '', scoutPeriod: 'ALL', scoutDomain: '', scoutSev: 0, scoutStatus: 'OPEN', logWorker: '', logBed: '', logView: 'done',
   showAllRoutine: false, showAllMust: false, showAllGrowing: false, reassigned: {}, reassignLog: [], sheet: null, refreshing: false, again: false,
@@ -289,6 +283,7 @@ const SEV = ['Low', 'Moderate', 'High', 'Critical'];
 const sevLabel = n => SEV[Math.max(1, Math.min(4, Number(n) || 1)) - 1];
 
 const ICON = {
+  irr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/></svg>',
   board: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1"/></svg>',
   today: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l2 2 3-3M4 14l2 2 3-3"/><path d="M12 7h8M12 15h8"/></svg>',
   verify: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
@@ -409,7 +404,9 @@ function budgetTag(total, bud) {
   return 'Budget ' + esc(fmtMins(bud)) + ' &middot; ' + (d > 0 ? '<span class="vcw-over">' + esc(fmtMins(d)) + ' over budget</span>' : '<span class="tag ok">' + (d < 0 ? esc(fmtMins(-d)) + ' under budget' : 'On budget') + '</span>');
 }
 function stepRecord(x) {
+  const line = h => '<div class="sub" style="margin-top:2px">' + h + '</div>';
   const bed = x.bed, rows = (D.stepWork || []).filter(w => w.bed === bed && w.act === x.label);
+  if (!rows.length) return line(stepWhoLine(x.who || []));
   const by = {};
   rows.forEach(w => {
     const p = by[w.wid] || (by[w.wid] = {name: w.ovr ? 'Manager override' : w.worker, min: 0, known: true, end: 0, verAt: 0, verBy: '', open: false, ovr: w.ovr});
@@ -419,19 +416,14 @@ function stepRecord(x) {
   });
   const people = Object.values(by), worked = people.filter(p => !p.ovr);
   const busy = (D.tasks || []).filter(t => t.bed === bed && t.act === x.label && !by[t.w]).map(t => wname(t.w));
-  const assigned = [...new Set(worked.map(p => p.name).concat(busy, rows.length ? [] : (x.who || []).map(id => wname(id))))];
-  const kv = (k, v) => '<div class="kvr"><span>' + k + '</span><span>' + v + '</span></div>';
-  const each = people.map(p => '<div class="who"><div><b>' + esc(p.name) + '</b>' + (p.ovr ? '' : ' &middot; ' + (p.known ? esc(fmtMins(p.min)) : 'time not recorded')) + '</div>' +
-    kv('Completed', p.end ? esc(fmtStamp(p.end)) : 'date not recorded') +
-    kv('Verified', p.open ? 'Not yet' : '&#10003; ' + esc(fmtStamp(p.verAt)) + (p.verBy ? ' by ' + esc(p.verBy) : ''))).join('</div>') + (people.length ? '</div>' : '');
-  const head = kv('Assigned', assigned.length ? '<b>' + assigned.map(esc).join(', ') + '</b>' : (people.length ? 'Manager override' : 'No worker yet')) +
-    (busy.length ? kv('Still working', busy.map(esc).join(', ')) : '') + (rows.length ? '' : kv('Completed', 'Not yet') + kv('Verified', 'Not yet'));
-  let total = '';
-  if (worked.length && worked.every(p => p.known)) { const t = worked.reduce((n, p) => n + p.min, 0);
-    total = kv('Total time', '<b>' + esc(fmtMins(t)) + '</b>' + (busy.length ? ' so far' : '') + ' &middot; ' + budgetTag(t, Number((D.budgets || {})[x.label]) || 0)); }
-  return head + each + total;
+  const each = people.map(p => line('<b>' + esc(p.name) + '</b>' + (p.ovr ? '' : ' &middot; ' + (p.known ? esc(fmtMins(p.min)) : 'time not recorded')) +
+    '<br>Completed ' + (p.end ? esc(fmtStamp(p.end)) : 'date not recorded') +
+    ' &middot; ' + (p.open ? 'Not yet verified' : 'Verified ' + esc(fmtStamp(p.verAt)) + (p.verBy ? ' by ' + esc(p.verBy) : '')))).join('');
+  const still = busy.map(n => line('<b>' + esc(n) + '</b> &middot; not finished yet')).join('');
+  if (!worked.length || worked.some(p => !p.known)) return each + still;
+  const total = worked.reduce((t, p) => t + p.min, 0);
+  return each + still + line((worked.length > 1 ? 'Shared by ' + worked.length + ' workers, total ' : 'Total ') + '<b>' + esc(fmtMins(total)) + '</b>' + (busy.length ? ' so far' : '') + ' &middot; ' + budgetTag(total, Number((D.budgets || {})[x.label]) || 0));
 }
-function stepBlock(x, title, tag, cls, body) { return '<div class="step"><div class="rowtop"><b>' + title + '</b><span class="tag ' + cls + '">' + tag + '</span></div>' + body + '</div>'; }
 function stepWhoLine(ids) { return ids.length ? 'Worker: <b>' + ids.map(id => esc(wname(id))).join(', ') + '</b>' : 'No worker assigned yet'; }
 function turnoverSteps(bed) {
   const gate = (D.gates || []).find(x => x.bed === bed && (x.kind === 'turnover' || !x.cohort));
@@ -482,33 +474,39 @@ const MGR_AUTH = 'ghm.auth';
 function saveAuth() { try { sessionStorage.setItem(MGR_AUTH, JSON.stringify({token: S.token, user: S.user})); } catch (e) {} }
 function clearAuth() { try { sessionStorage.removeItem(MGR_AUTH); } catch (e) {} }
 
-/* ---------- API (live Apps Script, or the built-in demo backend) ---------- */
+/* ---------- API (live Apps Script only) ---------- */
+// Marks failures where the server never gave an answer, so a saved session is not thrown away for them.
+const netError = msg => Object.assign(new Error(msg), {network: true});
 async function api(action, payload) {
   const body = Object.assign({action, token: S.token}, payload || {});
-  if (DEMO) return mockApi(action, body);
+  if (!URL_OK) throw new Error(URL_ERROR);
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
   let res;
   try {
     res = await fetch(WEB_APP_URL, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(body), signal: ctrl.signal, redirect: 'follow'});
   } catch (e) {
-    if (e.name === 'AbortError') throw new Error('The server took longer than ' + Math.round(REQUEST_TIMEOUT_MS / 1000) + ' seconds to answer. Try again.');
-    throw new Error('Could not reach the server. Check your signal and try again.');
-  } finally { clearTimeout(timer); }
+    if (e.name === 'AbortError') throw netError('The server took longer than ' + Math.round(REQUEST_TIMEOUT_MS / 1000) + ' seconds to answer. Try again.');
+    throw netError('Could not reach the server. Check your signal and try again.');
+  }
   let data;
-  try { data = JSON.parse(await res.text()); } catch (e) { throw new Error('The server sent an unexpected reply. Check that the web app is deployed with access set to Anyone.'); }
-  if (!data || data.ok === false) {
+  try { data = JSON.parse(await res.text()); } catch (e) {
+    if (e.name === 'AbortError') throw netError('The server took longer than ' + Math.round(REQUEST_TIMEOUT_MS / 1000) + ' seconds to answer. Try again.');
+    throw netError('The server sent an unexpected reply (HTTP ' + res.status + '). Check that the web app is deployed with access set to Anyone.');
+  } finally { clearTimeout(timer); }
+  if (!data || data.ok !== true) {
     const msg = String(g(data, 'error') || 'The request failed.');
     if (/session expired/i.test(msg) && S.token) expire();
     throw new Error(msg);
   }
   return data;
 }
-function expire() { clearAuth(); S.token = null; S.user = null; S.loginErr = 'Your session ended. Sign in again.'; closeSheet(); render(); }
+function expire() { clearAuth(); S.token = null; S.user = null; S.irr = null; S.loadedAt = 0; S.loginErr = 'Your session ended. Sign in again.'; closeSheet(); render(); }
 
 /* ---------- refresh ---------- */
 const needSync = () => ['today', 'verify', 'ready', 'done', 'scout', 'log'].includes(S.tab);
 async function refresh(opts) {
   if (!S.token) return;
+  if (S.tab === 'irr' && opts && opts.sync) loadIrr(true);
   if (S.refreshing) { S.again = true; return; }
   S.refreshing = true; spin(true);
   try {
@@ -579,25 +577,24 @@ function loginHtml() {
     '<input id="lid" list="lusers" autocapitalize="none" autocorrect="off" spellcheck="false" required><datalist id="lusers">' + opts + '</datalist>' +
     '<label for="lpin">PIN</label><input id="lpin" type="password" inputmode="numeric" autocomplete="off" required>' +
     '<p class="err" id="lerr" role="alert"' + (S.loginErr ? '' : ' hidden') + '>' + esc(S.loginErr) + '</p>' +
-    '<button class="btn primary" type="submit" id="lgo">Sign in</button></form>' +
-    (DEMO ? '<div class="note demo">Demo mode: sample data only, nothing is saved to your sheet. Sign in with usr-manager1 and any 4 to 8 digit PIN. Paste your web app URL into WEB_APP_URL to go live.</div>' : '') + '</div>';
+    '<button class="btn primary" type="submit" id="lgo">Sign in</button></form></div>';
 }
 
 function headerHtml() {
   const live = S.online && !S.netErr;
   const stamp = S.loadedAt ? 'Updated ' + fmtTime(S.loadedAt) : 'Loading';
-  const state = DEMO ? '<span class="dot demo"></span>Demo data, ' + stamp.toLowerCase() : live ? '<span class="dot"></span>Live, ' + stamp.toLowerCase() : '<span class="dot off"></span>Not connected';
+  const state = live && S.loadedAt ? '<span class="dot"></span>Live, ' + stamp.toLowerCase() : live ? '<span class="dot off"></span>' + stamp : '<span class="dot off"></span>Not connected';
   return '<header class="top"><div class="line1"><h1>GH Manager</h1><button class="ibtn" data-act="water" aria-label="Log water and fertigation">&#128167; Log water</button><button class="ibtn" id="btnRefresh" data-act="refresh" aria-label="Refresh now">' + ICON.refresh + '</button>' +
     '<button class="ibtn" data-act="logout">Sign out</button></div>' +
     '<div class="state" role="status">' + state + '<span>' + esc(S.user.name) + ', ' + esc(S.user.role) + '</span></div></header>';
 }
 function bannerHtml() {
   if (!S.online) return '<div class="banner bad" role="alert">No connection. You are seeing data from ' + (S.loadedAt ? fmtTime(S.loadedAt) : 'earlier') + '. Changes cannot be saved until you are back online.</div>';
-  if (S.netErr) return '<div class="banner bad" role="alert">' + esc(S.netErr) + ' Showing the last data loaded' + (S.loadedAt ? ' at ' + fmtTime(S.loadedAt) : '') + '.</div>';
+  if (S.netErr) return '<div class="banner bad" role="alert">' + esc(S.netErr) + (S.loadedAt ? ' Showing the last data loaded at ' + fmtTime(S.loadedAt) + '.' : '') + '</div>';
   return '';
 }
 
-const TABS = [['today', 'Today'], ['verify', 'Verify'], ['log', 'Activity'], ['more', 'More']];
+const TABS = [['today', 'Today'], ['verify', 'Verify'], ['irr', 'Irrigation'], ['log', 'Activity'], ['more', 'More']];
 function navHtml() {
   const q = buildQueue();
   const badges = {
@@ -919,9 +916,6 @@ function vfilter(list) {
   return list.filter(w => (!f.block || String(w.bed).split('-').slice(0, 2).join('-') === f.block) &&
     (w.end ? Number(w.end) >= from && Number(w.end) <= to : !(f.from || f.to)));
 }
-// Verify screen: what the manager opened or closed stays that way through the automatic refresh.
-const OPEN = {};
-const openAttr = (k, dflt) => ((k in OPEN ? OPEN[k] : dflt) ? ' open' : '');
 function viewVerify() {
   const v = verifyData();
   const plantRows = v.plant.map(c => {
@@ -966,17 +960,17 @@ function viewVerify() {
     const stepRowsAll = steps.map(x => { const a = D.actByName[x.label], sc = secOf(a), head = sc !== lastSec ? '<div class="sub" style="margin-top:8px"><b>' + esc(SEC[sc]) + '</b></div>' : ''; lastSec = sc; const info = x.status === 'INFO', t = info ? ['', x.note] : (STEP_TAG[x.status] || NOT_DONE); return head + '<div class="rowtop" style="margin-top:6px' + (info ? ';opacity:.6' : '') + '"><span class="sub">' + esc(an(x.label)) + (a && PM_ASK[a.group] ? ' - ' + esc(PM_ASK[a.group]) : '') + '</span><span class="tag ' + t[0] + '"' + (info ? ' style="font-weight:400;font-size:12px"' : '') + '>' + esc(t[1]) + '</span></div>' + (info ? '' : stepMeta(x)); }).join('');
     const stepRows = (() => { const open = [], vdone = []; let lastSec2 = 0;
       steps.forEach(x => { const a = D.actByName[x.label], info = x.status === 'INFO'; if (info) return; const t = STEP_TAG[x.status] || NOT_DONE;
-        const row = stepBlock(x, esc(an(x.label)) + (a && PM_ASK[a.group] ? ' - ' + esc(PM_ASK[a.group]) : ''), x.status === 'VERIFIED' ? '&#10003; Complete and verified' : esc(t[1]), t[0], stepMeta(Object.assign({bed}, x)));
-        (x.status === 'VERIFIED' ? vdone : open).push(row); });
-      return (open.length ? '<div class="sub" style="margin-top:8px"><b>Still to do (' + open.length + ')</b></div>' + open.join('') : '') + (vdone.length ? '<details class="vx" data-k="turn:' + esc(bed) + '"' + openAttr('turn:' + bed, false) + ' style="margin-top:8px"><summary class="sub" style="cursor:pointer"><b>' + vdone.length + ' verified step' + (vdone.length > 1 ? 's' : '') + '</b></summary>' + vdone.join('') + '</details>' : ''); })();
+        const row = '<div class="rowtop" style="margin-top:6px"><span class="sub">' + esc(an(x.label)) + (a && PM_ASK[a.group] ? ' - ' + esc(PM_ASK[a.group]) : '') + '</span><span class="tag ' + t[0] + '">' + esc(t[1]) + '</span></div>';
+        (x.status === 'VERIFIED' ? vdone : open).push(row + stepMeta(Object.assign({bed}, x))); });
+      return (open.length ? '<div class="sub" style="margin-top:8px"><b>Still to do (' + open.length + ')</b></div>' + open.join('') : '') + (vdone.length ? '<details style="margin-top:8px"><summary class="sub" style="cursor:pointer"><b>' + vdone.length + ' verified step' + (vdone.length > 1 ? 's' : '') + '</b></summary>' + vdone.join('') + '</details>' : ''); })();
     return '<article class="row ' + (ready ? 'active' : 'attn') + '" data-go="' + (cs.length ? 'turnover' : 'bed') + '" data-arg="' + esc(bed) + '"><div class="qrow"><div class="grow"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span class="tag ' + (ready ? 'ok' : 'warn') + '">' + (ready ? (cs.length ? 'Ready to release' : 'Bed ready') : vok + ' of ' + req.length + ' required verified') + '</span></div>' +
       '<div class="act">' + (cs.length ? 'Verify turnover for ' + esc(cs.map(c => c.crop).join(', ')) : 'Required steps before the next planting') + '</div>' + stepRows +
       '<div class="sub" style="margin-top:6px">' + (ready ? (cs.length ? 'Every required step is verified. Verifying frees the bed for the next planting.' : 'Every required step is verified. The bed is ready for its next planting.') : 'The bed is ready once every step above is verified, in any order.') + '</div></div>' + ICON.chev + '</div></article>';
   }).join('');
   const readyRows = v.readyBeds.map(bed => {
     const steps = gateSteps(bed), nv = steps.filter(x => x.status === 'VERIFIED').length;
-    return '<details class="row active vx" data-k="ready:' + esc(bed) + '"' + openAttr('ready:' + bed, false) + '><summary style="cursor:pointer;list-style:none"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span><span class="tag ok">Ready for planting</span> <span class="tag ok">' + nv + ' of ' + steps.length + ' verified</span></span></div></summary>' +
-      steps.map(x => stepBlock(x, esc(an(x.label)), '&#10003; Complete and verified', 'ok', stepMeta(Object.assign({bed}, x)))).join('') +
+    return '<details class="row active"><summary style="cursor:pointer;list-style:none"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span><span class="tag ok">Ready for planting</span> <span class="tag ok">' + nv + ' of ' + steps.length + ' verified</span></span></div></summary>' +
+      steps.map(x => '<div class="rowtop" style="margin-top:6px"><span class="sub">' + esc(an(x.label)) + '</span><span class="tag ok">Verified</span></div>' + stepMeta(Object.assign({bed}, x))).join('') +
       '<div class="rowtop" style="margin-top:8px"><span></span><span class="tag" data-go="bed" data-arg="' + esc(bed) + '" style="cursor:pointer">Open bed &rsaquo;</span></div></details>';
   }).join('');
   const pend = {}; v.work.forEach(w => { pend[w.bed + '|' + w.act + '|' + w.end] = w.id; });
@@ -987,11 +981,7 @@ function viewVerify() {
   const bedBlocks = Object.keys(byBedR).map(bed => {
     const items = byBedR[bed].map(l => ({l, pid: pend[l.bed + '|' + l.act + '|' + l.end]}));
     const need = items.filter(x => x.pid), ovs = items.filter(x => !x.pid && x.l.ovr), ver = items.filter(x => !x.pid && !x.l.ovr);
-    const line = (x, tag) => { const lv = x.pid ? null : logVerified(x.l) || {}, kv = (k, v) => '<div class="kvr"><span>' + k + '</span><span>' + v + '</span></div>';
-      return '<div class="step"' + (x.pid ? ' style="cursor:pointer" data-go="verifyWork" data-arg="' + esc(x.pid) + '"' : '') + '><div class="rowtop"><b>' + esc(an(x.l.act)) + '</b>' + tag + '</div>' +
-        kv('Worker', '<b>' + esc(wname(x.l.worker)) + '</b>' + (x.l.min !== '' && x.l.min != null ? ' &middot; ' + esc(fmtMins(Number(x.l.min))) : '') + (x.l.qty ? ' &middot; ' + esc(x.l.qty) : '')) +
-        kv('Completed', esc(dayHead(x.l.end) + ' ' + fmtTime(x.l.end))) +
-        kv('Verified', x.pid ? 'Not yet' : '&#10003; ' + (x.l.verAt ? esc(fmtStamp(x.l.verAt)) : '') + (lv.by ? ' by ' + esc(lv.by) : '')) + '</div>'; };
+    const line = (x, tag) => '<div class="rowtop" style="margin-top:6px' + (x.pid ? ';cursor:pointer' : '') + '"' + (x.pid ? ' data-go="verifyWork" data-arg="' + esc(x.pid) + '"' : '') + '><span class="sub"><b>' + esc(an(x.l.act)) + '</b><br>' + esc(wname(x.l.worker)) + ', ' + esc(dayHead(x.l.end) + ' ' + fmtTime(x.l.end)) + (x.l.min !== '' && x.l.min != null ? ', ' + esc(fmtMins(Number(x.l.min))) : '') + (x.l.qty ? ', ' + esc(x.l.qty) : '') + (!x.pid && (logVerified(x.l) || {}).by ? ', verified by ' + esc(logVerified(x.l).by) + (x.l.verAt ? ' on ' + esc(fmtStamp(x.l.verAt)) : '') : '') + '</span>' + tag + '</div>';
     const grp = (title, body) => body ? '<div class="sub" style="margin-top:10px"><b>' + title + '</b></div>' + body : '';
     // overrides: one line per batch (same time and person), steps listed underneath
     const batches = {};
@@ -999,7 +989,7 @@ function viewVerify() {
     const ovHtml = Object.keys(batches).sort((p, q) => q - p).map(k => { const g = batches[k], f = g[0].l, by = (logVerified(f) || {}).by || 'Manager';
       return '<div style="margin-top:6px"><div class="sub"><b>' + g.length + ' step' + (g.length > 1 ? 's' : '') + ' overridden</b> by ' + esc(by) + ', ' + esc(dayHead(f.end) + ' ' + fmtTime(f.end)) + '</div><div class="sub" style="opacity:.8">' + g.map(x => esc(an(x.l.act))).join('<br>') + '</div></div>'; }).join('');
     const sum = (need.length ? '<span class="tag warn">' + need.length + ' need verification</span> ' : '') + (ver.length ? '<span class="tag ok">' + ver.length + ' verified</span> ' : '') + (ovs.length ? '<span class="tag ok">' + ovs.length + ' overridden</span>' : '');
-    return {bed, need: need.length, html: '<details class="row vx ' + (need.length ? 'attn' : 'routine') + '" data-k="recent:' + esc(bed) + '"' + openAttr('recent:' + bed, need.length > 0) + '><summary style="cursor:pointer;list-style:none"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span>' + sum + '</span></div></summary>' +
+    return {bed, need: need.length, html: '<details class="row ' + (need.length ? 'attn' : 'routine') + '"' + (need.length ? ' open' : '') + '><summary style="cursor:pointer;list-style:none"><div class="rowtop"><span class="bed">' + esc(bed) + '</span><span>' + sum + '</span></div></summary>' +
       grp('Needs your verification', need.map(x => line(x, '<span class="tag warn">Verify</span>')).join('')) + grp('Verified', ver.map(x => line(x, '<span class="tag ok">Verified</span>')).join('')) + grp('Overridden', ovHtml) + '</details>'};
   });
   const recentRows = bedBlocks.sort((x, y) => (y.need > 0) - (x.need > 0) || bedNum(x.bed).localeCompare(bedNum(y.bed))).map(x => x.html).join('');
@@ -1186,14 +1176,145 @@ function viewMore() {
     tile('data-act="refresh"', ICON.refresh, 'Refresh', 'Reload from the workbook') +
     '</div><button class="btn" type="button" data-act="logout" style="width:100%">Sign out</button>';
 }
-function viewHtml() { return {board: viewBoard, today: viewToday, verify: viewVerify, ready: viewReady, done: viewDone, scout: viewScout, log: viewLog, more: viewMore}[S.tab](); }
+
+/* ---------- Irrigation (Phase 3, slice 3). Manager-only. Separate from the Verify tab's bed-readiness checks. ---------- */
+const IRR_FIELD_ROLES = ['Worker', 'Technician', 'Scout'];
+// Manager only, matching GH_POLICY on the server (Founder and Owner are not Managers for irrigation). Case-insensitive.
+function irrIsManager() { return String((S.user && S.user.role) || '').trim().toLowerCase() === 'manager'; }
+async function loadIrr(force) {
+  if (!S.token) return;
+  if (!irrIsManager()) { S.irr = {forbidden: true, busy: false}; render(); return; }
+  if (S.irr && S.irr.busy) return;
+  if (!force && S.irr && S.irr.at && Date.now() - S.irr.at < 20000) return;
+  S.irr = Object.assign({}, S.irr || {}, {busy: true, err: ''});
+  render();
+  try {
+    const r = await api('getManagerIrrigationView');
+    S.irr = Object.assign({}, r, {busy: false, err: '', at: Date.now()});
+  } catch (e) {
+    if (!S.token) return;
+    S.irr = Object.assign({}, S.irr || {}, {busy: false, err: e.message, at: Date.now()});
+  }
+  render();
+}
+const irrPlcChip = () => '<span class="tag" title="PLC preflight: waiting for PLC. Valve authorization is not live until Phase 4.">PLC: waiting for PLC</span>';
+const irrTag = s => '<span class="tag ' + (s === 'SHORTFALL' ? 'warn' : s === 'PASS' ? 'ok' : '') + '">' + esc(s) + '</span>';
+function irrPlantingRow(p) {
+  const qty = p.growing_medium === 'CONTAINER' ? '' : [p.planted_area_sqft !== '' ? p.planted_area_sqft + ' sq ft' : '', p.plant_count !== '' ? p.plant_count + ' plants' : ''].filter(Boolean).join(' · ');
+  return '<article class="row attn"><div class="grow"><div class="rowtop"><span class="bed">' + esc(p.bed_id || p.cohort_id) + '</span>' +
+    '<span class="tag ' + (p.schedule_eligible === false ? 'mut' : 'ok') + '">' + (p.schedule_eligible === false ? 'No routine schedule' : 'Schedule eligible') + '</span></div>' +
+    '<div class="act">' + esc(p.crop_id || 'Planting') + ' · worker reported ' + esc(p.completed_at || '—') + '</div>' +
+    '<div class="sub">' + esc(qty) + '</div>' +
+    '<div class="sub">The official planting date is set from the time you verify, not from the time the worker reported.</div>' +
+    '<div class="btns"><button class="btn primary" data-irr="verify" data-id="' + esc(p.zone_profile_id) + '">Verify planting</button></div></div></article>';
+}
+function irrSelectOptions(list, value, label) {
+  return list.map(x => '<option value="' + esc(value(x)) + '">' + esc(label(x)) + '</option>').join('');
+}
+function viewIrr() {
+  const intro = '<p class="sub">Irrigation planning and overrides. These are separate from the bed-readiness checks on the Verify tab.</p>' +
+    '<p class="sub">Nothing on this tab opens or closes a valve. Valve authorization stays with the PLC, which is not connected until Phase 4.</p>';
+  if (!irrIsManager()) return intro + '<div class="empty">Irrigation actions are for the Manager role only.</div>';
+  const d = S.irr;
+  if (!d || (d.busy && !d.pendingPlantings)) return intro + '<div class="empty">Loading irrigation…</div>';
+  if (d.err) return intro + '<div class="empty">' + esc(d.err) + '</div><div class="btns"><button class="btn" data-irr="refresh">Try again</button></div>';
+  const pend = d.pendingPlantings || [], acts = d.activities || [], ws = d.workers || [], zones = d.zones || [], sf = d.shortfalls || [];
+  const workerOpts = irrSelectOptions(ws, x => x.id, x => x.name + ' (' + x.role + ')');
+  const zoneList = '<datalist id="irrZones">' + zones.map(z => '<option value="' + esc(z) + '">').join('') + '</datalist>';
+  const originOpts = irrSelectOptions(acts.filter(a => a.run_kind !== 'MANUAL_TOPUP'), x => x.activity_id,
+    x => x.activity_id + ' · ' + (x.bed_id || x.zone_id) + ' · ' + x.state + (x.bed_inspection_result ? ' · ' + x.bed_inspection_result : ''));
+  const pendOpts = irrSelectOptions(pend, x => x.zone_profile_id, x => (x.bed_id || x.cohort_id) + ' · ' + (x.crop_id || ''));
+  return intro +
+    section('Plantings awaiting verification', String(pend.length), pend.map(irrPlantingRow).join(''), 'No plantings are waiting for verification.') +
+    section('Override planting schedule', '', '<div class="sheetform">' +
+      '<label>Planting<select id="irrOvPick"><option value="">Choose a planting</option>' + pendOpts + '</select></label>' +
+      '<label>Reason (required)<input id="irrOvReason" placeholder="Why the planting gate is being bypassed"></label>' +
+      '<div class="btns"><button class="btn danger" data-irr="override">Override planting schedule</button></div>' +
+      '<p class="sub">Records OVERRIDDEN, the override reason, your name and the time, and the planting date if none is set.</p></div>', '') +
+    section('Directed run', '', '<div class="sheetform">' +
+      '<label>Assign to<select id="irrDrWorker"><option value="">Choose a worker</option>' + workerOpts + '</select></label>' +
+      '<label>Zone<input id="irrDrZone" list="irrZones" placeholder="Zone"></label>' + zoneList +
+      '<label>Gallons<input id="irrDrVol" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Gallons"></label>' +
+      '<label>Reason code (required)<input id="irrDrReason" placeholder="e.g. HEAT_RELIEF"></label>' +
+      '<div class="btns"><button class="btn primary" data-irr="directed">Start directed run</button></div>' +
+      '<p class="sub">Creates a Manager-directed run for one worker. The routine irrigation schedule is not changed.</p></div>', '') +
+    section('Manual top-up', '', '<div class="sheetform">' +
+      '<label>Originating activity<select id="irrTuOrigin"><option value="">Choose an activity</option>' + originOpts + '</select></label>' +
+      '<label>Gallons (exact, as entered)<input id="irrTuGal" type="number" min="0" step="0.1" inputmode="decimal" placeholder="Gallons"></label>' +
+      '<label>Reason code (required)<input id="irrTuReason" placeholder="e.g. SHORTFALL_TOPUP"></label>' +
+      '<label>Exception reason (only if there is no SHORTFALL inspection)<input id="irrTuExc" placeholder="Why no shortfall was recorded"></label>' +
+      '<div class="btns"><button class="btn primary" data-irr="topup">Grant top-up</button></div>' +
+      '<p class="sub">Sends the gallons you enter, unchanged. A top-up needs a SHORTFALL inspection on the originating activity, or an exception reason.</p></div>', '') +
+    section('Shortfall inspections', String(sf.length), sf.map(a =>
+      '<article class="row attn"><div class="grow"><div class="rowtop"><span class="bed">' + esc(a.bed_id || a.zone_id) + '</span>' + irrTag('SHORTFALL') + irrPlcChip() + '</div>' +
+      '<div class="act">' + esc(a.activity_id) + ' · ' + esc(a.worker_name || 'unassigned') + '</div>' +
+      '<div class="sub">' + (a.topup_activity_ids.length ? 'Top-up granted: ' + a.topup_activity_ids.map(esc).join(', ') : 'No top-up granted yet') + '</div></div></article>').join(''), 'No shortfall inspections on record.') +
+    section('Recent irrigation activities', String(acts.length), acts.slice(0, 50).map(a =>
+      '<article class="row"><div class="grow"><div class="rowtop"><span class="bed">' + esc(a.activity_id) + '</span><span class="tag">' + esc(a.run_kind) + '</span>' + irrPlcChip() + '</div>' +
+      '<div class="sub">' + esc(a.bed_id || a.zone_id) + ' · ' + esc(a.worker_name || 'unassigned') + ' · ' + esc(a.state) +
+      (a.authorized_volume_gal !== '' ? ' · ' + esc(a.authorized_volume_gal) + ' gal' : '') + '</div></div></article>').join(''), 'No irrigation activities yet.') +
+    section('Override log', String(d.overrides ? d.overrides.length : 0), (d.overrides || []).slice(0, 50).map(o =>
+      '<article class="row"><div class="grow"><div class="rowtop"><span class="bed">' + esc(o.override_type) + '</span><span class="tag">' + esc(o.actor_role) + '</span></div>' +
+      '<div class="sub">' + esc(o.created_ts_utc) + ' · ' + esc(o.actor_user_id) + ' · ' + esc(o.reason_code) + '</div></div></article>').join(''), 'No overrides recorded.') +
+    '<p class="sub">Updated ' + esc(d.generatedAt || '') + '. <button class="btn" data-irr="refresh">Refresh</button></p>';
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-irr]');
+  if (!b) return;
+  const act = b.dataset.irr;
+  if (act === 'refresh') { loadIrr(true); return; }
+  if (!irrIsManager()) { toast('Irrigation actions are for the Manager role only.', true); return; }
+  const v = id => ((document.getElementById(id) || {}).value || '').trim();
+  let call = null, done = '';
+  if (act === 'verify') { call = ['verifyPlantingAndGenerateSchedule', {zone_profile_id: b.dataset.id}]; done = 'Planting verified'; }
+  if (act === 'override') {
+    if (!v('irrOvPick')) { toast('Choose a planting.', true); return; }
+    if (!v('irrOvReason')) { toast('Enter a reason for the override.', true); return; }
+    call = ['overridePlantingSchedule', {zone_profile_id: v('irrOvPick'), override_reason: v('irrOvReason'), override_target: 'PLANTING_SCHEDULE'}]; done = 'Planting overridden';
+  }
+  if (act === 'directed') {
+    const gal = Number(v('irrDrVol'));
+    if (!v('irrDrWorker')) { toast('Choose a worker.', true); return; }
+    if (!v('irrDrZone')) { toast('Enter a zone.', true); return; }
+    if (v('irrDrVol') && !(gal > 0)) { toast('Gallons must be more than 0.', true); return; }
+    if (!v('irrDrVol')) { toast('Enter gallons.', true); return; }
+    if (!v('irrDrReason')) { toast('Enter a reason code.', true); return; }
+    call = ['createManagerDirectedActivity', {assigned_worker_id: v('irrDrWorker'), zone_id: v('irrDrZone'), authorized_volume_gal: gal, reason_code: v('irrDrReason')}]; done = 'Directed run created';
+  }
+  if (act === 'topup') {
+    const gal = Number(v('irrTuGal'));
+    if (!v('irrTuOrigin')) { toast('Choose the originating activity.', true); return; }
+    if (!(gal > 0)) { toast('Enter gallons greater than 0.', true); return; }
+    if (!v('irrTuReason')) { toast('Enter a reason code.', true); return; }
+    call = ['grantManualTopupActivity', {originating_activity_id: v('irrTuOrigin'), manual_gallons_granted: gal, reason_code: v('irrTuReason'), non_shortfall_exception_reason: v('irrTuExc')}]; done = 'Top-up granted: ' + gal + ' gal';
+  }
+  if (!call) return;
+  b.disabled = true;
+  try {
+    const r = await api(call[0], call[1]);
+    // A verified planting can still fail to get a schedule; say so instead of reporting plain success.
+    if (r.scheduleStatus === 'DATA_EXCEPTION') toast('Planting verified, but no schedule was made: ' + (r.dataExceptions || []).join('; '), true);
+    else toast(done);
+  } catch (e) {
+    toast(e.message, true);
+  }
+  b.disabled = false;
+  loadIrr(true);
+});
+
+function viewHtml() { return {board: viewBoard, today: viewToday, verify: viewVerify, irr: viewIrr, ready: viewReady, done: viewDone, scout: viewScout, log: viewLog, more: viewMore}[S.tab](); }
+
+const notLoadedHtml = () => S.netErr || !S.online
+  ? '<div class="empty">Nothing has been loaded from the server.</div><div class="btns"><button class="btn primary" data-act="refresh">Try again</button></div>'
+  : '<div class="empty">Loading from the server.</div>';
 
 function render() {
   const app = $('#app');
+  if (!URL_OK) { app.innerHTML = '<div class="login"><h1>GH Manager</h1><p class="err" role="alert">' + esc(URL_ERROR) + '</p></div>'; return; }
   if (!S.token) { app.innerHTML = loginHtml(); const f = $('#loginForm'); if (f) f.addEventListener('submit', onLogin); return; }
   const y = window.scrollY;
-  app.innerHTML = headerHtml() + bannerHtml() + '<main id="main" tabindex="-1">' + viewHtml() + '</main>' + navHtml() +
-    (['board', 'today'].includes(S.tab) ? '<button class="fab" data-go="dispatch" data-arg="">Assign task</button>' : '');
+  app.innerHTML = headerHtml() + bannerHtml() + '<main id="main" tabindex="-1">' + (S.loadedAt || S.tab === 'irr' ? viewHtml() : notLoadedHtml()) + '</main>' + navHtml() +
+    (S.loadedAt && ['board', 'today'].includes(S.tab) ? '<button class="fab" data-go="dispatch" data-arg="">Assign task</button>' : '');
   window.scrollTo(0, y);
 }
 
@@ -1215,8 +1336,10 @@ async function onLogin(e) {
   }
 }
 async function logout() {
-  const tk = S.token; try { if (tk && !DEMO) await api('wLogout', {token: tk}); } catch (e) {}
-  clearAuth(); S.token = null; S.user = null; S.sync = null; S.reassignLog = []; S.reassigned = {}; D = emptyData(); S.loginErr = ''; closeSheet(); render();
+  const tk = S.token; let failed = '';
+  try { if (tk) await api('wLogout', {token: tk}); } catch (e) { failed = e.message; }
+  clearAuth(); S.token = null; S.user = null; S.sync = null; S.reassignLog = []; S.reassigned = {}; D = emptyData(); S.loadedAt = 0; S.netErr = ''; S.irr = null;
+  S.loginErr = failed ? 'Signed out on this device, but the server did not confirm it: ' + failed : ''; closeSheet(); render();
 }
 
 /* ---------- toast ---------- */
@@ -1551,11 +1674,10 @@ function stopScan() { scanning = false; if (scanStream) scanStream.getTracks().f
 $('#scanStop').addEventListener('click', stopScan);
 
 /* ---------- global events ---------- */
-document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.k; if (k) OPEN[k] = e.target.open; if (e.target.classList && e.target.classList.contains('water')) S.waterOpen = e.target.open; }, true);
+document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('water')) S.waterOpen = e.target.open; }, true);
 document.addEventListener('click', e => {
   const t = e.target;
   const close = t.closest('[data-close]'); if (close) { closeSheet(); return; }
-  if (t.closest('details.vx > summary')) return;
   const doBtn = t.closest('[data-do]'); if (doBtn && S.sheet) { runDo(doBtn); return; }
   if (t.closest('summary')) return;
   const tt = t.closest('[data-tt]'); if (tt) { S.todayTab = tt.dataset.tt; render(); window.scrollTo(0, 0); return; }
@@ -1563,7 +1685,7 @@ document.addEventListener('click', e => {
   const vall = t.closest('[data-vall]'); if (vall) { const ids = soloWork().map(w => w.id); S.vsel = S.vsel.size === ids.length ? new Set() : new Set(ids); render(); return; }
   const vap = t.closest('[data-vapply],[data-vapplyall]'); if (vap) { bulkVerify(vap.hasAttribute('data-vapplyall') ? 'all' : 'selected'); return; }
   const goEl = t.closest('[data-go]'); if (goEl) { go(goEl.dataset.go, goEl.dataset.arg); return; }
-  const tab = t.closest('[data-tab]'); if (tab) { S.tab = tab.dataset.tab; if (tab.dataset.logview) S.logView = tab.dataset.logview; render(); window.scrollTo(0, 0); if (needSync() && Date.now() - S.syncAt > 20000) refresh({sync: true}); if (S.tab === 'today' || S.tab === 'board') loadWater(); return; }
+  const tab = t.closest('[data-tab]'); if (tab) { S.tab = tab.dataset.tab; if (S.tab === 'irr') loadIrr(); if (tab.dataset.logview) S.logView = tab.dataset.logview; render(); window.scrollTo(0, 0); if (needSync() && Date.now() - S.syncAt > 20000) refresh({sync: true}); if (S.tab === 'today' || S.tab === 'board') loadWater(); return; }
   const f = t.closest('[data-filter]'); if (f) { S.boardFilter = f.dataset.filter; render(); return; }
   const sd = t.closest('[data-scoutdom]'); if (sd) { S.scoutDomain = sd.dataset.scoutdom; render(); return; }
   const sst = t.closest('[data-scoutstatus]'); if (sst) { S.scoutStatus = sst.dataset.scoutstatus; render(); return; }
@@ -1593,111 +1715,9 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#scan').hidden) stopScan(); else if (S.sheet) closeSheet(); } });
 
-/* ====================================================================================
-   Demo backend: mirrors the shapes and rules of Code_GH.gs so the whole app can be tried
-   without a connection. Used only when WEB_APP_URL is empty.
-   ==================================================================================== */
-let MOCK = null;
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-function mockInit() {
-  const dd = n => { const x = new Date(); x.setDate(x.getDate() + n); return ymd(x); };
-  const mins = n => Date.now() - n * 60000;
-  const bays = [['GH-1', 'Greenhouse Bay 1 Cold Climate Zone', 'R', 5], ['GH-2', 'Greenhouse Bay 2 Temperate Commercial Canopy', 'B', 8], ['GH-3', 'Greenhouse Bay 3 Indigenous Specialty Canopy', 'B', 8], ['GH-4', 'Greenhouse Bay 4 Tropical High-Wire House', 'G', 5]];
-  const beds = []; bays.forEach(([id, , l, n]) => { for (let i = 1; i <= n; i++) beds.push({id: id + '-' + l + pad(i), bay: id, len: 288, ok: true}); });
-  beds.find(b => b.id === 'GH-3-B08').ok = false;
-  const A = (id, name, group, phase, req, cnt, unit) => ({id, name, group, phase, req, cnt, unit});
-  const acts = [
-    A('Act-Pre-Planting-1', 'Pull Plastic & Drip', 'Bed Preparation', 'Pre-Planting', 'No', 'No', ''), A('Act-Pre-Planting-4', 'Pre-Plant Flush & Sanitization', 'Pre-Planting & Planting', 'Pre-Planting', 'Yes', 'Yes', 'bed'),
-    A('Act-Planting-1', 'Direct In-Ground Sowing (Bay 1)', 'Pre-Planting & Planting', 'Planting', 'No', 'Yes', 'ft'), A('Act-Planting-2', 'Rolling Bench Plug Planting (Bays 2 & 3)', 'Pre-Planting & Planting', 'Planting', 'No', 'Yes', 'tray'),
-    A('Act-Planting-3', 'High-Wire Gutter Block Dropping (Bay 4)', 'Pre-Planting & Planting', 'Planting', 'No', 'Yes', 'plant'), A('Act-Maintenance-2', 'High-Wire Vine Trellising', 'Crop Maintenance', 'Maintenance', 'No', 'No', ''),
-    A('Act-Maintenance-4', 'In-Ground Row Hand-Weeding (Bay 1)', 'Crop Maintenance', 'Maintenance', 'No', 'No', ''), A('Act-IPM-Calibration-1', 'Biological Control Release', 'IPM & Calibration', 'IPM & Calibration', 'No', 'Yes', 'each'),
-    A('Act-IPM-Calibration-2', 'Sticky Card Auditing', 'IPM & Calibration', 'IPM & Calibration', 'No', 'Yes', 'card'), A('Act-IPM-Calibration-4', 'Drip Line Purging', 'IPM & Calibration', 'IPM & Calibration', 'No', 'No', ''),
-    A('Act-Harvest-1', 'Leafy Green Clear-Cutting (Bays 2 & 3)', 'Harvest & Post-Harvest', 'Harvest', 'Yes', 'Yes', 'tote'), A('Act-Harvest-2', 'High-Wire Hand-Picking (Bay 4)', 'Harvest & Post-Harvest', 'Harvest', 'Yes', 'Yes', 'crate'),
-    A('Act-Harvest-3', 'Root Crop Extraction (Bay 1)', 'Harvest & Post-Harvest', 'Harvest', 'Yes', 'Yes', 'tote'), A('Act-Post-Harvest-1', 'Field Heat Removal (Cold Chain Staging)', 'Harvest & Post-Harvest', 'Post-Harvest', 'Yes', 'Yes', 'tote'),
-    A('Act-Post-Harvest-2', 'Crop Debris Clearing & Reset', 'Harvest & Post-Harvest', 'Post-Harvest', 'Yes', 'No', '')];
-  const C = (id, crop, bed, status, ver, dl, dob, hs, he) => ({id, crop, bed, status, ver, dl, dob, hs, he});
-  const cohorts = [
-    C('MCH-GH-2026-W03', 'Mchicha-GH', 'GH-2-B01', 'GROWING', true, 'Seeding date', dd(-26), dd(-2), dd(10)),
-    C('SUK-GH-2026-W02', 'Sukuma Wiki-GH', 'GH-2-B02', 'HARVEST_READY', true, 'Transplant date', dd(-41), dd(-6), dd(8)),
-    C('CHD-GH-2026-W01', 'Swiss Chard-GH', 'GH-2-B03', 'GROWING', true, 'Transplant date', dd(-30), dd(2), dd(16)),
-    C('CAR-GH-2026-W01', 'Carrots-GH', 'GH-1-R02', 'GROWING', true, 'Seeding date', dd(-40), dd(21), dd(35)),
-    C('BET-GH-2026-W01', 'Beets-GH', 'GH-1-R03', 'GROWING', true, 'Seeding date', dd(-18), dd(30), dd(44)),
-    C('TOM-GH-2026-W01', 'Tomatoes-GH', 'GH-4-G03', 'GROWING', true, 'Transplant date', dd(-35), dd(12), dd(40)),
-    C('UGW-GH-2026-W01', 'Ugwu-GH', 'GH-3-B01', 'HARVEST_COMPLETE', true, 'Transplant date', dd(-60), dd(-20), dd(-4)),
-    C('ONI-GH-2026-W01', 'Onions-GH', 'GH-1-R05', 'TERMINATED', true, 'Seeding date', dd(-50), dd(40), dd(55)),
-    C('SPD-GH-2026-W01', 'Spider Plant-GH', 'GH-3-B02', 'PLANNED', false, 'Seeding date', dd(1), '', ''),
-    C('MUS-GH-2026-W02', 'Mustard Greens-GH', 'GH-3-B03', 'PLANNED', true, 'Seeding date', dd(0), '', '')];
-  const T = (sid, bed, act, w, st, date, startMin, pr) => ({sid, bed, act, w, st, date, startAt: startMin == null ? null : mins(startMin), frozen: st === 'PAUSED' ? 35 : null, pr: pr || ''});
-  const L = (bed, act, worker, ago, min, qty, flag) => ({bedId: bed, act, worker, end: mins(ago), min, qty, flag: !!flag});
-  const Sc = (id, wk, bed, domains, sev, note, ago) => ({id, workerId: wk, bedId: bed, domains, sev, note, at: mins(ago)});
-  MOCK = {
-    seq: 17, beds, bays, acts, cohorts,
-    proposals: [{id: 'CPL-GH-2026-W02', crop: 'Cowpea Leaves-GH', rec: 'GH-3-B04', date: dd(3)}, {id: 'BTL-GH-2026-W01', crop: 'Bitter Leaf-GH', rec: 'GH-3-B05', date: dd(6)}],
-    tasks: [T('SESS-000012', 'GH-2-B02', 'Leafy Green Clear-Cutting (Bays 2 & 3)', 'lisa', 'ACTIVE', dd(0), 52), T('SESS-000013', 'GH-4-G03', 'High-Wire Vine Trellising', 'james', 'PAUSED', dd(0), 95, 'Lift battery is low'),
-      T('SESS-000014', 'GH-1-R02', 'In-Ground Row Hand-Weeding (Bay 1)', 'jon', 'ASSIGNED', dd(0)), T('SESS-000015', 'GH-3-B02', 'Pre-Plant Flush & Sanitization', 'linda', 'ASSIGNED', dd(-1)),
-      T('SESS-000016', 'GH-1-R01', 'Drip Line Purging', 'lisa', 'ACTIVE', dd(0), 15)],
-    done: {'GH-3-B01': ['Leafy Green Clear-Cutting (Bays 2 & 3)', 'Field Heat Removal (Cold Chain Staging)'], 'GH-3-B03': ['Pre-Plant Flush & Sanitization'], 'GH-1-R05': []},
-    workers: [{id: 'lisa', name: 'Lisa Griffin'}, {id: 'james', name: 'James Clay'}, {id: 'jon', name: 'Jon Creem'}, {id: 'linda', name: 'Linda May'}, {id: 'jessica', name: 'Jessica Luka'}],
-    log: [L('GH-2-B02', 'Leafy Green Clear-Cutting (Bays 2 & 3)', 'Lisa Griffin', 300, 74, '18 tote', true), L('GH-4-G01', 'Sticky Card Auditing', 'James Clay', 380, 41, '12 card'), L('GH-3-B01', 'Field Heat Removal (Cold Chain Staging)', 'Jessica Luka', 1500, 33, '9 tote'),
-      L('GH-3-B01', 'Leafy Green Clear-Cutting (Bays 2 & 3)', 'Jon Creem', 1560, 96, '14 tote'), L('GH-1-R04', 'Drip Line Purging', 'Linda May', 1700, 25, ''), L('GH-4-G03', 'High-Wire Vine Trellising', 'James Clay', 2900, 120, '')],
-    scouts: [Sc('SCT-0001', 'lisa', 'GH-4-G03', ['Pest pressure'], 3, 'Whitefly on the lower leaves, about every third plant.', 140), Sc('SCT-0002', 'jon', 'GH-2-B01', ['Disease', 'Plant condition'], 4, 'Leaf spotting spreading from the aisle end.', 420),
-      Sc('SCT-0003', 'linda', 'GH-1-R02', ['Soil moisture'], 2, 'Dry at the south end of the row.', 1500), Sc('SCT-0004', 'james', 'GH-2-B03', ['Plant condition'], 1, 'Slight yellowing on two plants.', 2000), Sc('SCT-0005', 'jessica', 'GH-4-G03', ['Pest pressure', 'Disease'], 2, 'Sticky cards show thrips rising.', 3000)]
-  };
-}
-function mockCoh(id) { const c = MOCK.cohorts.find(x => x.id === id); if (!c) throw new Error('COHORT_PRODUCTION: ' + id + ' not found'); return c; }
-function mockLog(bed, act, worker, qty) { MOCK.log.push({id: 'LOG-' + (MOCK.log.length + 1000), ver: false, bedId: bed, act, worker, end: Date.now(), min: 20, qty, flag: false}); MOCK.done[bed] = (MOCK.done[bed] || []).concat([act]); }
-async function mockApi(action, p) {
-  await sleep(220);
-  if (!MOCK) mockInit();
-  const M = MOCK, t = today(), copy = o => JSON.parse(JSON.stringify(o));
-  if (!M.seeded) { M.seeded = true; M.log.unshift({id: 'LOG-900', ver: false, bedId: 'GH-1-R01', act: 'Pre-Plant Flush & Sanitization', worker: 'Jessica Luka', end: Date.now() - 36e5, min: 19, qty: '1 bed', flag: false}); }
-  const MAP = {PLANNED: 'PRE_PLANTING', RESERVED: 'PRE_PLANTING', PRE_PLANTING: 'PRE_PLANTING', GROWING: 'GROWING', HARVEST_READY: 'HARVEST_READY', HARVEST_COMPLETE: 'HARVEST_COMPLETE', TERMINATED: 'TERMINATED'};
-  const nameOf = id => (M.workers.find(w => w.id === id) || {}).name || id;
-  if (action === 'users') return {users: [{id: 'usr-manager1', name: 'Chris Kenny', role: 'Manager'}, {id: 'usr-founder1', name: 'Kisanga', role: 'Founder'}]};
-  if (action === 'login') {
-    const u = {'usr-manager1': ['Chris Kenny', 'Manager'], 'usr-founder1': ['Kisanga', 'Founder']}[String(p.user).toLowerCase()];
-    if (!u || !/^\d{4,8}$/.test(String(p.pin))) throw new Error('Wrong PIN, or this user cannot log in');
-    return {token: 'demo-token', user: {id: String(p.user).toLowerCase(), name: u[0], role: u[1]}};
-  }
-  if (!p.token) throw new Error('Session expired');
-  if (action === 'wLogout') return {};
-  if (action === 'load') {
-    const tasks = M.tasks.map(k => ({sid: k.sid, bed: k.bed, act: k.act, w: k.w, date: k.date, st: k.st, mins: k.startAt ? (k.st === 'PAUSED' ? k.frozen : Math.floor((Date.now() - k.startAt) / 60000)) : '', pr: k.st === 'PAUSED' ? k.pr : ''}));
-    return copy({beds: M.beds, bays: M.bays.map(b => [b[0], b[1]]), activities: M.acts, workers: M.workers, done: M.done, history: [], pendingWork: M.log.filter(l => !l.ver && M.acts.some(a => a.name === l.act && a.req === 'Yes' && /pre-?planting|post-?harvest/i.test(a.phase))).map(l => ({phase: (M.acts.find(a => a.name === l.act) || {}).phase, id: l.id, bed: l.bedId, act: l.act, worker: l.worker, end: l.end, min: l.min, qty: l.qty})), tasks, swaps: M.swaps || [], proposals: M.proposals,
-      cohorts: M.cohorts.filter(c => MAP[c.status] && c.bed).map(c => ({id: c.id, crop: c.crop, bed: c.bed, stage: MAP[c.status], ver: c.ver, dl: c.dl, dob: c.dob, hs: c.hs, he: c.he}))});
-  }
-  if (action === 'wSync') return copy({log: M.log, scouts: M.scouts, sessions: [], issues: []});
-  const phase = name => (M.acts.find(a => a.name === name) || {}).phase;
-  switch (action) {
-    case 'approveAssignment': { const pr = M.proposals.find(x => x.id === p.cohort); if (!pr) throw new Error('BED_ASSIGNMENT: ' + p.cohort + ' not found');
-      M.proposals = M.proposals.filter(x => x !== pr); M.cohorts.push({id: pr.id, crop: pr.crop, bed: p.bed, status: 'PLANNED', ver: false, dl: 'Seeding date', dob: pr.date, hs: '', he: ''}); return {}; }
-    case 'rejectAssignment': M.proposals = M.proposals.filter(x => x.id !== p.cohort); return {};
-    case 'verifyBedReady': { const c = mockCoh(p.cohort); if (!['PLANNED', 'RESERVED', 'PRE_PLANTING'].includes(c.status)) throw new Error('This cohort is not waiting to be planted'); c.ver = true; return {}; }
-    case 'recordPlanting': { const c = mockCoh(p.cohort); if (!c.ver) throw new Error('A manager must verify the bed is ready before planting'); if (String(p.date) > t) throw new Error('Planting date cannot be in the future'); c.dob = p.date; c.status = 'GROWING'; c.hs = ymd(new Date(Date.now() + 21 * 86400000)); c.he = ymd(new Date(Date.now() + 35 * 86400000)); return {}; }
-    case 'verifyReady': { const c = mockCoh(p.cohort); if (c.status !== 'GROWING') throw new Error('Only a growing cohort can be verified for harvest');
-      if (c.hs && t < c.hs && !String(p.reason || '').trim()) throw new Error('Not yet at the earliest harvest date (' + c.hs + '). A written reason is required.'); c.status = 'HARVEST_READY'; return {}; }
-    case 'completeHarvest': mockCoh(p.cohort).status = 'HARVEST_COMPLETE'; return {};
-    case 'terminate': mockCoh(p.cohort).status = 'TERMINATED'; return {};
-    case 'checkPortion': { const L = M.log.filter(x => (p.ids || []).includes(x.id)); if (!L.length) throw new Error('That work was not found'); L.forEach(l => { l.pc = true; }); return {}; }
-    case 'verifyWork': { const l = M.log.find(x => x.id === p.id); if (!l || l.ver) throw new Error('That work is already verified, or was not found'); l.ver = true; return {}; }
-    case 'verifyTurnover': M.cohorts = M.cohorts.filter(c => !(c.bed === p.bed && ['HARVEST_COMPLETE', 'TERMINATED'].includes(c.status))); M.done[p.bed] = []; return {};
-    case 'verifyBed': M.beds.find(b => b.id === p.bed).ok = true; return {};
-    case 'dispatch': {
-      const live = M.cohorts.find(c => c.bed === p.bed && ['GROWING', 'HARVEST_READY', 'PLANNED', 'RESERVED', 'PRE_PLANTING'].includes(c.status)), ph = phase(p.act), ls = live ? live.status : '';
-      if (ph === 'Planting' && !(live && live.ver && ['PLANNED', 'RESERVED', 'PRE_PLANTING'].includes(ls))) throw new Error('Planting needs a cohort on this bed with the bed verified ready by a manager');
-      if (ph === 'Harvest' && ls !== 'HARVEST_READY') throw new Error('Harvest needs the crop verified mature by a manager');
-      const sid = 'SESS-' + String(++M.seq).padStart(6, '0'); M.tasks.push({sid, bed: p.bed, act: p.act, w: p.w, st: 'ASSIGNED', date: p.date || t, startAt: null, pr: ''}); return {sid}; }
-    case 'override': if (!String(p.reason || '').trim()) throw new Error('A written reason is required'); mockLog(p.bed, p.act, S.user ? S.user.name : 'Manager', ''); M.log[M.log.length - 1].ver = true; return {};
-    case 'closeTask': { const k = M.tasks.find(x => x.sid === p.sid); if (!k) throw new Error('FIELD_LIVE_SESSION: ' + p.sid + ' not found'); const a = M.acts.find(x => x.name === k.act);
-      if (a && a.cnt === 'Yes' && (p.quantity === '' || p.quantity == null || isNaN(Number(p.quantity)))) throw new Error('Enter the quantity for this activity');
-      M.tasks = M.tasks.filter(x => x !== k); mockLog(k.bed, k.act, nameOf(k.w), a && a.cnt === 'Yes' ? p.quantity + ' ' + a.unit : ''); return {}; }
-    case 'reassignTask': { const k = M.tasks.find(x => x.sid === p.sid); if (!k) throw new Error('FIELD_LIVE_SESSION: ' + p.sid + ' not found'); if (!M.swaps) M.swaps = []; M.swaps.push({id: 'RA-' + (M.swaps.length + 1), sid: k.sid, bed: k.bed, act: k.act, from: k.w, to: p.to, by: nameOf(S.user.id), note: p.note || '', at: Date.now()}); k.w = p.to; return {}; }
-  }
-  throw new Error('Unknown action: ' + action);
-}
-
 /* ---------- start ---------- */
 (async function boot() {
+  if (!URL_OK) { render(); return; }
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem(MGR_AUTH) || 'null'); } catch (e) { saved = null; }
   if (saved && saved.token) {
@@ -1711,11 +1731,12 @@ async function mockApi(action, p) {
       render(); refresh();
     } catch (e) {
       // Keep the session through a network hiccup; end it when the server refuses it.
-      if (!/reach|took longer|unexpected reply/i.test(e.message)) { clearAuth(); S.token = null; S.user = null; S.loginErr = 'Your session ended. Sign in again.'; }
+      if (e.network) { S.netErr = e.message; render(); refresh(); }
+      else { clearAuth(); S.token = null; S.user = null; S.loginErr = e.message === 'Session expired' ? 'Your session ended. Sign in again.' : e.message; }
     }
   }
   render();
-  try { S.users = (await api('users')).users || []; render(); } catch (e) { /* the login form still works without the user list */ }
+  try { S.users = (await api('users')).users || []; render(); } catch (e) { if (!S.token) { S.loginErr = S.loginErr || 'Could not load the user list: ' + e.message + ' You can still type your Worker ID.'; render(); } }
 })();
 
 document.addEventListener('change', e => {
@@ -1727,23 +1748,6 @@ document.addEventListener('change', e => {
 document.addEventListener('click', e => {
   if (e.target.closest('[data-vfany]') && S.vf) { S.vf.from = ''; S.vf.to = ''; S.vsel = new Set(); render(); }
 });
-</script>
-<style>.wn{font-weight:700}.wn0{color:#1D4ED8}.wn1{color:#7E22CE}.wn2{color:#B45309}.wn3{color:#BE185D}.wn4{color:#0E7490}.wn5{color:#4338CA}.wn6{color:#854D0E}.wn7{color:#9F1239}</style>
-<script>
-/* Each worker's name gets its own colour, the same on every screen. New workers get a colour from their name. */
-(function(){
-const FIXED={'linda may':0,'jon creem':1,'lisa griffin':2,'james clay':3,'jessica luka':4};
-const SKIP='.wn,script,style,select,option,textarea,button,svg';
-const rx=n=>n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-const slot=n=>{const k=n.toLowerCase();return k in FIXED?FIXED[k]:[...k].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,0)%8};
-function names(){try{return [...new Set(D.workers.map(w=>w.name).filter(Boolean).map(String))]}catch(e){return[]}}
-function paint(root){const L=names();if(!L.length)return;
- const re=new RegExp('('+L.sort((a,b)=>b.length-a.length).map(rx).join('|')+')'),w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),todo=[];
- for(let t=root.nodeType==3?root:w.nextNode();t;t=w.nextNode()){if(re.test(t.nodeValue)&&t.parentElement&&!t.parentElement.closest(SKIP))todo.push(t);if(t===root)break}
- todo.forEach(t=>{const f=document.createDocumentFragment();t.nodeValue.split(re).forEach((p,i)=>{if(i%2){const s=document.createElement('span');s.className='wn wn'+slot(p);s.textContent=p;f.appendChild(s)}else if(p)f.appendChild(document.createTextNode(p))});t.replaceWith(f)})}
-new MutationObserver(m=>m.forEach(x=>x.addedNodes.forEach(n=>{if(n.isConnected&&(n.nodeType==1||n.nodeType==3))paint(n)}))).observe(document.body,{childList:true,subtree:true});
-paint(document.body);
-})();
 </script>
 </body>
 </html>
