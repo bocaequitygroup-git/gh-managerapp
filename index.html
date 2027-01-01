@@ -1233,18 +1233,20 @@ function irrBedInfo(d, pre) {
   const b = irrGrowing(d, pre);
   info.innerHTML = b ? esc(b.crop_id + ' · zone ' + b.zone_id) + (b.had_existing_schedule === false ? ' ' + UNSCHEDULED : '') : '';
   $('#' + pre + 'BypassRow').hidden = !b || b.had_existing_schedule !== false;
+  ['Vol', 'Dur'].forEach(k => { const x = $('#' + pre + k); if (x && d.calc_mode === 'DEPTH') { x.value = ''; x.disabled = true; x.placeholder = 'Calculated'; } });
 }
 /** Reads the form and returns the request, or throws with what is missing. */
 function irrAssignPayload(d, pre) {
   const b = irrGrowing(d, pre); if (!b) throw new Error('Choose a growing bed.');
   const gal = Number(val(pre + 'Vol')), dur = val(pre + 'Dur');
   if (!val(pre + 'Worker')) throw new Error('Choose a worker.');
-  if (!(gal > 0)) throw new Error('Enter gallons greater than 0.');
+  const depth = d.calc_mode === 'DEPTH';   // the server calculates both amounts
+  if (!depth && !(gal > 0)) throw new Error('Enter gallons greater than 0.');
   if (dur && !(Number(dur) > 0)) throw new Error('Duration must be more than 0 seconds.');
   if (!val(pre + 'Reason')) throw new Error('Enter a reason code.');
   const p = {bed_id: b.bed_id, zone_id: b.zone_id, cohort_id: b.cohort_id, crop_id: b.crop_id, assigned_worker_id: val(pre + 'Worker'),
-    authorized_volume_gal: gal, reason_code: val(pre + 'Reason')};
-  if (dur) p.authorized_duration_sec = Number(dur);
+    authorized_volume_gal: depth ? '' : gal, reason_code: val(pre + 'Reason')};
+  if (dur && !depth) p.authorized_duration_sec = Number(dur);
   if (b.had_existing_schedule === false && val(pre + 'Bypass')) p.schedule_bypass_reason = val(pre + 'Bypass');
   return p;
 }
